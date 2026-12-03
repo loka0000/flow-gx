@@ -221,6 +221,15 @@ internal fun CastRemoteBubble() {
                             onCheckedChange = { DlnaCastManager.setPhonePictureOff(it) },
                         )
                     }
+                    androidx.compose.material3.TextButton(
+                        onClick = { DlnaCastManager.disconnect() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dlna_cast_stop),
+                            color = Color(0xFFFF5252),
+                        )
+                    }
                 }
             }
         } else {
