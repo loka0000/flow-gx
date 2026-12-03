@@ -147,7 +147,13 @@ internal object CastNotification {
                     ACTION_PLAY_PAUSE -> DlnaCastManager.toggleCastPlayback()
                     ACTION_SEEK_BACK -> DlnaCastManager.seekRelative(-10)
                     ACTION_SEEK_FORWARD -> DlnaCastManager.seekRelative(10)
-                    ACTION_STOP -> DlnaCastManager.disconnect()
+                    ACTION_STOP -> {
+                        // disconnect() hides the notification asynchronously; hide now so the
+                        // refresh below cannot leave a ghost notification behind.
+                        DlnaCastManager.disconnect()
+                        hide()
+                        return
+                    }
                     ACTION_TOGGLE_BUBBLE -> DlnaCastManager.toggleBubble()
                     else -> return
                 }

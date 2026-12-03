@@ -257,6 +257,8 @@ object DlnaCastManager {
         if (ladder.isEmpty()) return false
 
         _castDuration.value = durationSeconds * 1000
+        _tvOnly.value = true
+        _bubbleVisible.value = true
         castJob?.cancel()
         _castsSong.value = false
         castJob =
