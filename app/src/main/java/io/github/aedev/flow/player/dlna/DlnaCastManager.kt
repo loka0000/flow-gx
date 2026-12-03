@@ -1,0 +1,548 @@
+package io.github.aedev.flow.player.dlna
+
+import android.content.Context
+import android.util.Log
+import io.github.aedev.flow.player.stream.VideoCodecUtils
+import io.github.aedev.flow.player.stream.model.AudioStream
+import io.github.aedev.flow.player.stream.model.VideoStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * DLNA/UPnP casting engine — zero Google Play Services dependencies.
+ *
+ * ## Protocol overview
+ *  1. **SSDP discovery** — sends an M-SEARCH UDP multicast to 239.255.255.250:1900 and
+ *     listens for UPnP AVTransport services.
+ *  2. **Device description** — fetches the device description XML over HTTP and locates
+ *     the control URL for the `urn:schemas-upnp-org:service:AVTransport:1` service.
+ *  3. **SOAP control** — sends SetAVTransportURI, Play, Pause, and Stop actions to the
+ *     control URL; no external library required.
+ *
+ * All network calls are made on [Dispatchers.IO]; state is exposed as [StateFlow]s so
+ * Compose can collect them directly.
+ */
+object DlnaCastManager {
+    private const val TAG = "DlnaCastManager"
+    private const val STOP_TIMEOUT_MS = 5_000L
+    private const val SEGMENTED_START_TIMEOUT_MS = 10_000L
+    private const val MUXED_START_TIMEOUT_MS = 30_000L
+
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val http =
+        OkHttpClient
+            .Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+
+    private val _devices = MutableStateFlow<List<DlnaDevice>>(emptyList())
+    val devices: StateFlow<List<DlnaDevice>> = _devices.asStateFlow()
+
+    private val _currentDevice = MutableStateFlow<DlnaDevice?>(null)
+    val currentDevice: StateFlow<DlnaDevice?> = _currentDevice.asStateFlow()
+
+    private val _isDiscovering = MutableStateFlow(false)
+    val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
+
+    val isCasting: Boolean get() = _currentDevice.value != null
+
+    private var discoveryJob: Job? = null
+    private val discovery = SsdpDiscovery(http, scope)
+    internal val transport = DlnaTransport(http)
+
+    private val proxy = StreamProxyServer.getInstance()
+
+    private val _castPosition = MutableStateFlow(0L)
+    val castPosition: StateFlow<Long> = _castPosition.asStateFlow()
+
+    private val _castDuration = MutableStateFlow(0L)
+    val castDuration: StateFlow<Long> = _castDuration.asStateFlow()
+
+    private val _castPlaying = MutableStateFlow(false)
+    /** What the remote bar shows: the renderer's play/pause state as this app last set it. */
+    val castPlaying: StateFlow<Boolean> = _castPlaying.asStateFlow()
+
+    private val _tvOnly = MutableStateFlow(true)
+    /** TV-only mode: the phone stays silent and paused while the TV plays. On by default. */
+    val tvOnly: StateFlow<Boolean> = _tvOnly.asStateFlow()
+
+    fun setTvOnly(on: Boolean) {
+        _tvOnly.value = on
+    }
+
+    private val _bubbleVisible = MutableStateFlow(true)
+    /** Whether the floating remote bubble is on screen; toggled from the panel or the notification. */
+    val bubbleVisible: StateFlow<Boolean> = _bubbleVisible.asStateFlow()
+
+    fun setBubbleVisible(visible: Boolean) {
+        _bubbleVisible.value = visible
+    }
+
+    fun toggleBubble() {
+        _bubbleVisible.value = !_bubbleVisible.value
+    }
+
+    // Volume the mute button returns to; the renderer's level before it was muted.
+    private var volumeBeforeMute = -1
+
+    /** Mutes the TV, or unmutes it back to the level it had before muting. */
+    fun toggleCastMute() {
+        val current = _castVolume.value
+        if (current < 0) return
+        if (current > 0) {
+            volumeBeforeMute = current
+            setCastVolume(0)
+        } else {
+            setCastVolume(if (volumeBeforeMute > 0) volumeBeforeMute else 20)
+        }
+    }
+
+    private val _castVolume = MutableStateFlow(-1)
+    /** The renderer's volume (0-100), or -1 while unknown / on renderers without volume control. */
+    val castVolume: StateFlow<Int> = _castVolume.asStateFlow()
+
+    private var positionPollingJob: Job? = null
+
+    private val _castsSong = MutableStateFlow(false)
+
+    /** Whether the current cast is the music queue's song, which [DlnaMusicDriver] follows itself. */
+    val castsSong: StateFlow<Boolean> = _castsSong.asStateFlow()
+
+    private enum class CastMode { SEGMENTED_AV1, SEGMENTED, WHOLE_FILE, MUXED }
+
+    // In memory only: the first cast to a renderer after an app start probes the ladder again.
+    private val failedCastModes = ConcurrentHashMap<String, MutableSet<CastMode>>()
+    private var castJob: Job? = null
+
+    // ── Discovery ──────────────────────────────────────────────────────────────
+
+    /** Searches the network with [SsdpDiscovery] and lists each renderer once it is resolved. */
+    private var appContext: Context? = null
+
+    fun startDiscovery(context: Context) {
+        appContext = context.applicationContext
+        discoveryJob?.cancel()
+        _devices.value = emptyList()
+
+        // Start the proxy server when discovery begins
+        proxy.start()
+
+        discoveryJob =
+            scope.launch {
+                _isDiscovering.value = true
+                try {
+                    discovery.discover(context, ::addResolvedDevice)
+                } finally {
+                    _isDiscovering.value = false
+                }
+            }
+    }
+
+    fun stopDiscovery() {
+        discoveryJob?.cancel()
+        discoveryJob = null
+        _isDiscovering.value = false
+    }
+
+    private fun addResolvedDevice(resolved: DlnaDevice) {
+        val current = _devices.value.toMutableList()
+        val idx = current.indexOfFirst { it.usn.substringBefore("::") == resolved.usn.substringBefore("::") }
+        if (idx >= 0) current[idx] = resolved else current.add(resolved)
+        _devices.value = current
+    }
+
+    // ── Control ────────────────────────────────────────────────────────────────
+
+    /**
+     * Casts video to a DLNA renderer.
+     *
+     * YouTube's googlevideo.com URLs are IP-locked and session-bound.
+     * DLNA renderers can't fetch them directly (403 Forbidden).
+     * The proxy runs on the phone and relays the stream, so the renderer
+     * connects to the phone instead of YouTube.
+     *
+     * Tries each [CastMode] in order, skipping those a renderer already failed: AV1 goes above
+     * 1080p but most renderers can't decode it, segmented fMP4 HLS starts in seconds but older
+     * renderers can't play it, single-segment HLS works there but downloads the whole file first,
+     * and a pre-muxed stream (or [currentPlayerUrl]) is the last resort.
+     *
+     * @param currentPlayerUrl the currently-playing media URI, supplied by the caller so this
+     *   manager stays decoupled from the player engine; used as a last-resort fallback.
+     * @return false when the video has no stream a renderer can be sent, so nothing is cast.
+     */
+    fun castStreamInfo(
+        device: DlnaDevice,
+        title: String,
+        currentPlayerUrl: String?,
+        videoOnlyStreams: List<VideoStream>,
+        audioStreams: List<AudioStream>,
+        muxedStreams: List<VideoStream>,
+        durationSeconds: Long,
+        onAllFailed: () -> Unit = {},
+    ): Boolean {
+        // Renderers fail playlists that mix codecs, so each playlist carries a single variant.
+        fun bestVariants(codecKey: String): List<CastStreamVariant> =
+            listOfNotNull(
+                videoOnlyStreams
+                    .filter { it.height > 0 && !(it.content ?: it.url).isNullOrEmpty() }
+                    .filter { VideoCodecUtils.codecKeyFromStream(it) == codecKey }
+                    // Renderers start on the first variant listed, and each one is probed before they get the playlist.
+                    .maxByOrNull { VideoCodecUtils.qualityHeightFromStream(it) },
+            ).map { stream ->
+                CastStreamVariant(
+                    url = stream.content ?: stream.url ?: "",
+                    width = stream.width.takeIf { it > 0 } ?: (stream.height * 16 / 9),
+                    height = stream.height,
+                    bitrate = stream.bitrate.takeIf { it > 0 } ?: 2_500_000,
+                    mime = "video/mp4",
+                    codec = stream.codec?.takeIf { it.isNotBlank() } ?: "avc1.64001F",
+                    segmentRanges = stream.castSegmentRanges(),
+                )
+            }
+        val videoVariants = bestVariants("h264")
+        // H.264 stops at 1080p, so AV1 is only worth trying when it goes higher.
+        val av1Variants = bestVariants("av1").filter { it.height > (videoVariants.firstOrNull()?.height ?: 0) }
+
+        val bestAudio =
+            audioStreams
+                .filter {
+                    val mime = it.format?.mimeType ?: ""
+                    mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")
+                }.maxByOrNull { it.bitrate }
+
+        val audioUrl = bestAudio?.let { it.content ?: it.url }
+        val audioBitrate = bestAudio?.bitrate?.takeIf { it > 0 } ?: 128_000
+        val audioCodec = bestAudio?.codec?.takeIf { it?.isNotBlank() == true } ?: "mp4a.40.2"
+        val audioMime =
+            bestAudio?.format?.mimeType?.let {
+                if (it.contains("mp4") || it.contains("m4a")) "audio/mp4" else it
+            } ?: "audio/mp4"
+
+        val bestMuxed =
+            muxedStreams
+                .filter { it.height > 0 }
+                .maxByOrNull { VideoCodecUtils.qualityHeightFromStream(it) }
+        val muxedUrl =
+            (bestMuxed?.let { it.content ?: it.url } ?: currentPlayerUrl)
+                ?.takeIf { it.isNotEmpty() && !it.startsWith("local://") }
+
+        val audioSegmentRanges = bestAudio?.castSegmentRanges()
+        val canHls = videoVariants.isNotEmpty() && audioUrl != null
+        val modes =
+            listOfNotNull(
+                CastMode.SEGMENTED_AV1.takeIf { canHls && av1Variants.firstOrNull()?.segmentRanges != null && audioSegmentRanges != null },
+                CastMode.SEGMENTED.takeIf { canHls && videoVariants.first().segmentRanges != null && audioSegmentRanges != null },
+                CastMode.WHOLE_FILE.takeIf { canHls },
+                CastMode.MUXED.takeIf { muxedUrl != null },
+            )
+        val deviceKey = device.usn.substringBefore("::")
+        // A mode is skipped only once it failed on this renderer, never because a video lacked it.
+        val ladder = (modes - failedCastModes[deviceKey].orEmpty()).ifEmpty { modes }
+        if (ladder.isEmpty()) return false
+
+        _castDuration.value = durationSeconds * 1000
+        _tvOnly.value = true
+        _bubbleVisible.value = true
+        castJob?.cancel()
+        _castsSong.value = false
+        castJob =
+            scope.launch {
+                val host = castHost(device)
+                for (mode in ladder) {
+                    val (variants, audioRanges) =
+                        when (mode) {
+                            CastMode.SEGMENTED_AV1 -> av1Variants to audioSegmentRanges
+                            CastMode.SEGMENTED -> videoVariants to audioSegmentRanges
+                            else -> videoVariants.map { it.copy(segmentRanges = null) } to null
+                        }
+                    // A video that can't be registered says nothing about the renderer, so it isn't remembered.
+                    val (castUrl, contentType) =
+                        try {
+                            when (mode) {
+                                CastMode.MUXED -> {
+                                    val type = CastXml.guessContentType(muxedUrl!!, "video/mp4")
+                                    proxy.registerStream(muxedUrl, host, type) to type
+                                }
+
+                                else -> {
+                                    proxy.registerHlsCast(
+                                        host = host,
+                                        videoVariants = variants,
+                                        audioUrl = audioUrl!!,
+                                        audioMime = audioMime,
+                                        audioBitrate = audioBitrate,
+                                        audioCodec = audioCodec,
+                                        audioSegmentRanges = audioRanges,
+                                        durationSeconds = durationSeconds,
+                                    ) to "application/vnd.apple.mpegurl"
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Cast $mode registration failed: ${e.message}")
+                            continue
+                        }
+                    Log.i(TAG, "Casting $mode: $castUrl")
+                    // Registration blocks, so a newer cast or stop() may have cancelled this one meanwhile.
+                    ensureActive()
+                    try {
+                        startCast(device, CastItem(title), castUrl, contentType)
+                        val startTimeoutMs = if (mode == CastMode.MUXED) MUXED_START_TIMEOUT_MS else SEGMENTED_START_TIMEOUT_MS
+                        if (awaitPlaying(device, startTimeoutMs)) return@launch
+                        Log.w(TAG, "Renderer did not start $mode within ${SEGMENTED_START_TIMEOUT_MS}ms, falling back")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Cast $mode failed: ${e.message}")
+                    }
+                    failedCastModes.getOrPut(deviceKey) { ConcurrentHashMap.newKeySet() } += mode
+                }
+                positionPollingJob?.cancel()
+                runCatching { transport.stop(device) }
+                _currentDevice.value = null
+                _castPlaying.value = false
+                _castVolume.value = -1
+                _bubbleVisible.value = true
+                CastNotification.hide()
+                onAllFailed()
+            }
+        return true
+    }
+
+    /**
+     * Plays one song of the music queue on [device]. [DlnaMusicDriver] asks the renderer for its
+     * state when it needs to, so no position poll runs here.
+     */
+    internal suspend fun castSong(
+        device: DlnaDevice,
+        url: String,
+        contentType: String,
+        item: CastItem,
+    ) {
+        castJob?.cancel()
+        positionPollingJob?.cancel()
+        _castsSong.value = true
+        withContext(Dispatchers.IO) { startCast(device, item, url, contentType, pollPosition = false) }
+    }
+
+    /** The renderer's transport state and position, or null when it didn't answer. */
+    internal fun status(device: DlnaDevice): CastStatus? {
+        val state = transport.state(device) ?: return null
+        val position = runCatching { transport.position(device) }.getOrNull()
+        return CastStatus(state, position?.position?.times(1000), position?.duration?.times(1000))
+    }
+
+    internal fun hostFor(device: DlnaDevice): String = castHost(device)
+
+    /** The address the renderer can reach this phone on, for the stream URLs it is handed. */
+    private fun castHost(device: DlnaDevice): String =
+        CastNetwork.advertisedHostFor(
+            rendererIp = runCatching { URL(device.location).host }.getOrNull(),
+            addresses = CastNetwork.localAddresses(),
+            answeredOn = device.localHost,
+        ) ?: "127.0.0.1"
+
+    private suspend fun startCast(
+        device: DlnaDevice,
+        item: CastItem,
+        castUrl: String,
+        contentType: String,
+        pollPosition: Boolean = true,
+    ) {
+        // Renderers still holding a previous session reject SetAVTransportURI with UPnP 701.
+        runCatching { transport.stop(device) }
+        // Some only finish stopping after answering, and still reject the URI until then.
+        withTimeoutOrNull(STOP_TIMEOUT_MS) {
+            while (transport.state(device).let { it != null && it != "STOPPED" && it != "NO_MEDIA_PRESENT" }) delay(500)
+        }
+        transport.setUri(device, castUrl, CastXml.didlLite(castUrl, item, contentType))
+        delay(500)
+        // Renderers that buffer before answering can time Play out and still start playback.
+        runCatching { transport.play(device) }.onFailure { Log.w(TAG, "Play failed: ${it.message}") }
+        _currentDevice.value = device
+        _castPlaying.value = true
+        if (pollPosition) refreshCastVolume()
+        if (pollPosition) startPositionPolling(device)
+        if (pollPosition) appContext?.let { CastNotification.show(it, item.title) }
+    }
+
+    private suspend fun awaitPlaying(
+        device: DlnaDevice,
+        timeoutMs: Long,
+    ): Boolean =
+        withTimeoutOrNull(timeoutMs) {
+            // A renderer that refuses the stream drops back to STOPPED; waiting out the full timeout wastes seconds.
+            var stoppedPolls = 0
+            var polls = 0
+            var playing = false
+            var refused = false
+            while (!playing && !refused) {
+                val state = transport.state(device)
+                polls++
+                stoppedPolls = if (state == "STOPPED" || state == "NO_MEDIA_PRESENT") stoppedPolls + 1 else 0
+                playing = state == "PLAYING"
+                refused = polls >= 4 && stoppedPolls >= 3
+                if (!playing && !refused) delay(1_000)
+            }
+            playing
+        } ?: false
+
+    fun stop() {
+        castJob?.cancel()
+        val device = _currentDevice.value ?: return
+        scope.launch {
+            try {
+                transport.stop(device)
+            } catch (e: Exception) {
+                Log.e(TAG, "stop failed: ${e.message}")
+            } finally {
+                positionPollingJob?.cancel()
+                _castsSong.value = false
+                _currentDevice.value = null
+                _castPlaying.value = false
+                _castVolume.value = -1
+                _castPosition.value = 0
+                _castDuration.value = 0
+                _tvOnly.value = true
+                _bubbleVisible.value = true
+                volumeBeforeMute = -1
+                CastNotification.hide()
+            }
+        }
+    }
+
+    /**
+     * Stops playback and fully shuts down the proxy server.
+     * Call this when the user explicitly disconnects from the device.
+     */
+    fun disconnect() {
+        stop()
+        proxy.stop()
+    }
+
+    fun pause() {
+        val device = _currentDevice.value ?: return
+        scope.launch {
+            try {
+                transport.pause(device)
+                _castPlaying.value = false
+            } catch (e: Exception) {
+                Log.e(TAG, "pause failed: ${e.message}")
+            }
+        }
+    }
+
+    fun resume() {
+        val device = _currentDevice.value ?: return
+        scope.launch {
+            try {
+                transport.play(device)
+                _castPlaying.value = true
+            } catch (e: Exception) {
+                Log.e(TAG, "resume failed: ${e.message}")
+            }
+        }
+    }
+
+    fun toggleCastPlayback() {
+        if (_castPlaying.value) pause() else resume()
+    }
+
+    /** Moves the renderer's position by [deltaSeconds] (negative seeks back), clamped to the stream. */
+    fun seekRelative(deltaSeconds: Long) {
+        val device = _currentDevice.value ?: return
+        val durationSeconds = (_castDuration.value / 1000).coerceAtLeast(0)
+        val target = ((_castPosition.value / 1000) + deltaSeconds).coerceIn(0, durationSeconds.coerceAtLeast(0))
+        scope.launch {
+            try {
+                transport.seek(device, target)
+                _castPosition.value = target * 1000
+            } catch (e: Exception) {
+                Log.e(TAG, "seekRelative failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Seeks the renderer to [positionMs]; used by the remote bar's progress slider. */
+    fun castSeekTo(positionMs: Long) {
+        val device = _currentDevice.value ?: return
+        val target = (positionMs / 1000).coerceAtLeast(0)
+        scope.launch {
+            try {
+                transport.seek(device, target)
+                _castPosition.value = target * 1000
+            } catch (e: Exception) {
+                Log.e(TAG, "castSeekTo failed: ${e.message}")
+            }
+        }
+    }
+
+    fun setCastVolume(volume: Int) {
+        val device = _currentDevice.value ?: return
+        val clamped = volume.coerceIn(0, 100)
+        scope.launch {
+            try {
+                transport.setVolume(device, clamped)
+                _castVolume.value = clamped
+            } catch (e: Exception) {
+                Log.e(TAG, "setCastVolume failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun refreshCastVolume() {
+        val device = _currentDevice.value ?: return
+        scope.launch {
+            transport.volume(device)?.let { _castVolume.value = it }
+        }
+    }
+
+    fun seekTo(
+        device: DlnaDevice,
+        positionSeconds: Long,
+    ) {
+        scope.launch {
+            try {
+                transport.seek(device, positionSeconds)
+            } catch (e: Exception) {
+                Log.e(TAG, "seekTo failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun startPositionPolling(device: DlnaDevice) {
+        positionPollingJob?.cancel()
+        positionPollingJob =
+            scope.launch {
+                while (_currentDevice.value != null) {
+                    try {
+                        parsePositionInfo(transport.position(device))
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Position poll error: ${e.message}")
+                    }
+                    delay(1000)
+                }
+            }
+    }
+
+    private fun parsePositionInfo(info: CastPosition) {
+        // CastPosition is in seconds; the flows and the remote UI work in milliseconds.
+        info.position?.let { _castPosition.value = it * 1000 }
+        info.duration?.let { if (it > 0) _castDuration.value = it * 1000 }
+    }
+}
