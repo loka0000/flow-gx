@@ -3097,6 +3097,10 @@
     <string name="dlna_cast_seek_forward">Forward 10 seconds</string>
     <string name="dlna_cast_play">Play on TV</string>
     <string name="dlna_cast_pause">Pause on TV</string>
+    <string name="dlna_cast_show_bubble">Show floating remote</string>
+    <string name="dlna_cast_hide_bubble">Hide floating remote</string>
+    <string name="dlna_cast_mute">Mute TV</string>
+    <string name="dlna_cast_unmute">Unmute TV</string>
     <string name="dlna_cast_stop">Stop casting</string>
     <string name="dlna_cast_playing">Playing on TV</string>
     <string name="dlna_cast_paused">Paused on TV</string>

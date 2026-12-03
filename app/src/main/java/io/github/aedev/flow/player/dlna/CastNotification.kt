@@ -33,6 +33,7 @@ internal object CastNotification {
     const val ACTION_SEEK_BACK = ACTION_PREFIX + "SEEK_BACK"
     const val ACTION_SEEK_FORWARD = ACTION_PREFIX + "SEEK_FORWARD"
     const val ACTION_STOP = ACTION_PREFIX + "STOP"
+    const val ACTION_TOGGLE_BUBBLE = ACTION_PREFIX + "TOGGLE_BUBBLE"
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var updateJob: Job? = null
@@ -100,6 +101,13 @@ internal object CastNotification {
                     action(ACTION_PLAY_PAUSE),
                 ).addAction(android.R.drawable.ic_media_ff, context.getString(R.string.dlna_cast_seek_forward), action(ACTION_SEEK_FORWARD))
                 .addAction(0, context.getString(R.string.dlna_cast_stop), action(ACTION_STOP))
+                .addAction(
+                    0,
+                    context.getString(
+                        if (DlnaCastManager.bubbleVisible.value) R.string.dlna_cast_hide_bubble else R.string.dlna_cast_show_bubble,
+                    ),
+                    action(ACTION_TOGGLE_BUBBLE),
+                )
         if (durationSeconds > 0) {
             val percent = (positionSeconds * 100 / durationSeconds).toInt().coerceIn(0, 100)
             builder.setProgress(100, percent, false)
@@ -140,6 +148,7 @@ internal object CastNotification {
                     ACTION_SEEK_BACK -> DlnaCastManager.seekRelative(-10)
                     ACTION_SEEK_FORWARD -> DlnaCastManager.seekRelative(10)
                     ACTION_STOP -> DlnaCastManager.disconnect()
+                    ACTION_TOGGLE_BUBBLE -> DlnaCastManager.toggleBubble()
                     else -> return
                 }
                 post()
@@ -155,6 +164,7 @@ internal object CastNotification {
                 addAction(ACTION_SEEK_BACK)
                 addAction(ACTION_SEEK_FORWARD)
                 addAction(ACTION_STOP)
+                addAction(ACTION_TOGGLE_BUBBLE)
             }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)

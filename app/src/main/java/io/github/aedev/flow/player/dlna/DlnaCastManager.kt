@@ -86,6 +86,33 @@ object DlnaCastManager {
         _tvOnly.value = on
     }
 
+    private val _bubbleVisible = MutableStateFlow(true)
+    /** Whether the floating remote bubble is on screen; toggled from the panel or the notification. */
+    val bubbleVisible: StateFlow<Boolean> = _bubbleVisible.asStateFlow()
+
+    fun setBubbleVisible(visible: Boolean) {
+        _bubbleVisible.value = visible
+    }
+
+    fun toggleBubble() {
+        _bubbleVisible.value = !_bubbleVisible.value
+    }
+
+    // Volume the mute button returns to; the renderer's level before it was muted.
+    private var volumeBeforeMute = -1
+
+    /** Mutes the TV, or unmutes it back to the level it had before muting. */
+    fun toggleCastMute() {
+        val current = _castVolume.value
+        if (current < 0) return
+        if (current > 0) {
+            volumeBeforeMute = current
+            setCastVolume(0)
+        } else {
+            setCastVolume(if (volumeBeforeMute > 0) volumeBeforeMute else 20)
+        }
+    }
+
     private val _castVolume = MutableStateFlow(-1)
     /** The renderer's volume (0-100), or -1 while unknown / on renderers without volume control. */
     val castVolume: StateFlow<Int> = _castVolume.asStateFlow()
@@ -288,6 +315,7 @@ object DlnaCastManager {
                 _currentDevice.value = null
                 _castPlaying.value = false
                 _castVolume.value = -1
+                _bubbleVisible.value = true
                 CastNotification.hide()
                 onAllFailed()
             }
@@ -389,6 +417,8 @@ object DlnaCastManager {
                 _castPosition.value = 0
                 _castDuration.value = 0
                 _tvOnly.value = true
+                _bubbleVisible.value = true
+                volumeBeforeMute = -1
                 CastNotification.hide()
             }
         }

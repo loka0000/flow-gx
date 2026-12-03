@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +63,8 @@ internal fun CastRemoteBubble() {
     val playing by DlnaCastManager.castPlaying.collectAsStateWithLifecycle()
     val volume by DlnaCastManager.castVolume.collectAsStateWithLifecycle()
     val tvOnly by DlnaCastManager.tvOnly.collectAsStateWithLifecycle()
+    val bubbleVisible by DlnaCastManager.bubbleVisible.collectAsStateWithLifecycle()
+    if (!bubbleVisible) return
 
     var expanded by remember { mutableStateOf(false) }
     var scrubPosition by remember { mutableFloatStateOf(0f) }
@@ -91,12 +95,24 @@ internal fun CastRemoteBubble() {
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White.copy(alpha = 0.8f),
                         )
-                        IconButton(onClick = { expanded = false }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.dlna_cast_remote_close),
-                                tint = Color.White.copy(alpha = 0.8f),
-                            )
+                        Row {
+                            IconButton(onClick = {
+                                expanded = false
+                                DlnaCastManager.setBubbleVisible(false)
+                            }) {
+                                Icon(
+                                    Icons.Rounded.VisibilityOff,
+                                    contentDescription = stringResource(R.string.dlna_cast_hide_bubble),
+                                    tint = Color.White.copy(alpha = 0.8f),
+                                )
+                            }
+                            IconButton(onClick = { expanded = false }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.dlna_cast_remote_close),
+                                    tint = Color.White.copy(alpha = 0.8f),
+                                )
+                            }
                         }
                     }
                     val durationSeconds = (duration / 1000).coerceAtLeast(0)
@@ -152,11 +168,13 @@ internal fun CastRemoteBubble() {
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = stringResource(R.string.dlna_cast_volume),
-                                tint = Color.White.copy(alpha = 0.8f),
-                            )
+                            IconButton(onClick = { DlnaCastManager.toggleCastMute() }) {
+                                Icon(
+                                    if (volume > 0) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                                    contentDescription = stringResource(if (volume > 0) R.string.dlna_cast_mute else R.string.dlna_cast_unmute),
+                                    tint = Color.White.copy(alpha = 0.8f),
+                                )
+                            }
                             Slider(
                                 value = if (volumeDrag >= 0f) volumeDrag else volume.toFloat(),
                                 onValueChange = { volumeDrag = it },
