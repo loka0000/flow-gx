@@ -57,12 +57,16 @@ internal object CastNotification {
         title = videoTitle
         ensureChannel()
         ensureReceiver()
-        CastMediaSession.start(context.applicationContext, videoTitle)
         updateJob?.cancel()
         updateJob =
             scope.launch {
+                // MediaSessionCompat needs a thread with a Looper; show() is called from the cast
+                // coroutine on an IO thread, so the session is created here on Main. Any failure
+                // here must never fail the cast itself.
+                runCatching { CastMediaSession.start(context.applicationContext, videoTitle) }
+                    .onFailure { Log.w(TAG, "media session failed: ${it.message}") }
                 while (true) {
-                    post()
+                    runCatching { post() }.onFailure { Log.w(TAG, "post failed: ${it.message}") }
                     delay(2_000)
                 }
             }
@@ -70,7 +74,7 @@ internal object CastNotification {
         volumeJob =
             scope.launch {
                 // Repost as soon as the TV's volume changes so the label never lags the real level.
-                DlnaCastManager.castVolume.collect { postVolume() }
+                DlnaCastManager.castVolume.collect { runCatching { postVolume() } }
             }
     }
 

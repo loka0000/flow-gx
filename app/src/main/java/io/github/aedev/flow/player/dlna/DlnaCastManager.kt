@@ -126,12 +126,17 @@ object DlnaCastManager {
         applyPhoneMute()
     }
 
-    private fun applyPhoneMute() {
-        runCatching {
-            io.github.aedev.flow.player.EnhancedPlayerManager
-                .getInstance()
-                .getPlayer()
-                ?.volume = if (_phoneMuted.value) 0f else 1f
+    private fun applyPhoneMute() = setPlayerVolumeOnMain(if (_phoneMuted.value) 0f else 1f)
+
+    // ExoPlayer may only be touched from its application thread; the cast coroutines run on IO.
+    private fun setPlayerVolumeOnMain(volume: Float) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                io.github.aedev.flow.player.EnhancedPlayerManager
+                    .getInstance()
+                    .getPlayer()
+                    ?.volume = volume
+            }
         }
     }
 
@@ -434,9 +439,10 @@ object DlnaCastManager {
         _castPlaying.value = true
         if (pollPosition) refreshCastVolume()
         if (pollPosition) startPositionPolling(device)
-        if (pollPosition) appContext?.let { CastNotification.show(it, item.title) }
-        if (pollPosition) syncBubbleService()
-        if (pollPosition) applyPhoneMute()
+        // Remote-control extras must never decide whether the cast counts as started.
+        if (pollPosition) runCatching { appContext?.let { CastNotification.show(it, item.title) } }.onFailure { Log.w(TAG, "notification failed: ${it.message}") }
+        if (pollPosition) runCatching { syncBubbleService() }.onFailure { Log.w(TAG, "bubble service failed: ${it.message}") }
+        if (pollPosition) runCatching { applyPhoneMute() }
     }
 
     private suspend fun awaitPlaying(
@@ -480,12 +486,7 @@ object DlnaCastManager {
                 CastNotification.hide()
                 _overlayBubble.value = false
                 appContext?.let { CastBubbleService.stop(it) }
-                runCatching {
-                    io.github.aedev.flow.player.EnhancedPlayerManager
-                        .getInstance()
-                        .getPlayer()
-                        ?.volume = 1f
-                }
+                setPlayerVolumeOnMain(1f)
             }
         }
     }
