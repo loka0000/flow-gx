@@ -116,9 +116,9 @@ internal object CastNotification {
             androidx.media.app.NotificationCompat
                 .MediaStyle()
                 .also { style -> CastMediaSession.token?.let { style.setMediaSession(it) } }
-                // Play/pause, the floating-remote toggle and stop stay visible when collapsed;
-                // ±10s and the seek bar are one expand away.
-                .setShowActionsInCompactView(1, 3, 4)
+                // Back 10s, play/pause and forward 10s are visible when collapsed; the circle
+                // toggle and stop show once the card is expanded.
+                .setShowActionsInCompactView(0, 1, 2)
         val builder =
             NotificationCompat
                 .Builder(context, CHANNEL_ID)
