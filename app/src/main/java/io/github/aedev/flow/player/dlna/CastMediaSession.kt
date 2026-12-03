@@ -4,17 +4,15 @@ import android.content.Context
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
-import androidx.media.VolumeProviderCompat
 
 /**
  * A media session that fronts the TV while casting. It gives the shade's media card a draggable
- * seek bar (from playback state position) and routes the system volume keys / output switcher to
- * the TV's volume (from the remote volume provider). No player sits behind it; every control
- * callback is forwarded to [DlnaCastManager].
+ * seek bar (from playback state position). It is deliberately NOT a remote-volume session: the
+ * phone's volume keys keep controlling the phone. TV volume lives in the volume notification and
+ * the on-screen panel. No player sits behind it; every callback is forwarded to [DlnaCastManager].
  */
 internal object CastMediaSession {
     private var session: MediaSessionCompat? = null
-    private var volumeProvider: VolumeProviderCompat? = null
 
     val token: MediaSessionCompat.Token? get() = session?.sessionToken
 
@@ -39,24 +37,6 @@ internal object CastMediaSession {
                 override fun onStop() = DlnaCastManager.disconnect()
             },
         )
-        val provider =
-            object : VolumeProviderCompat(VOLUME_CONTROL_ABSOLUTE, 100, maxOf(0, DlnaCastManager.castVolume.value)) {
-                override fun onSetVolumeTo(volume: Int) {
-                    DlnaCastManager.setCastVolume(volume)
-                    currentVolume = volume.coerceIn(0, 100)
-                }
-
-                override fun onAdjustVolume(direction: Int) {
-                    val current = DlnaCastManager.castVolume.value
-                    if (current < 0) return
-                    val step = if (direction > 0) 5 else -5
-                    val target = (current + step).coerceIn(0, 100)
-                    DlnaCastManager.setCastVolume(target)
-                    currentVolume = target
-                }
-            }
-        volumeProvider = provider
-        newSession.setPlaybackToRemote(provider)
         newSession.setMetadata(
             MediaMetadataCompat
                 .Builder()
@@ -94,14 +74,11 @@ internal object CastMediaSession {
                 ).setBufferedPosition(duration)
                 .build(),
         )
-        val knownVolume = DlnaCastManager.castVolume.value
-        if (knownVolume >= 0) volumeProvider?.currentVolume = knownVolume
     }
 
     fun stop() {
         session?.isActive = false
         session?.release()
         session = null
-        volumeProvider = null
     }
 }

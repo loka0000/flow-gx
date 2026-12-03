@@ -22,23 +22,29 @@ import java.util.Locale
 
 /**
  * The cast controls in the notification shade: a media card backed by [CastMediaSession], so it
- * carries a draggable seek bar and the system volume keys drive the TV volume, plus actions for
- * play/pause, ±10s, show/hide of the floating remote and stop. Lives only while a video cast is
+ * carries a draggable seek bar plus actions for play/pause, ±10s, show/hide of the floating remote
+ * and stop. A second small notification carries TV volume (Vol -, level / mute, Vol +); the phone's
+ * own volume keys are never touched. Lives only while a video cast is
  * active. Actions arrive as broadcasts to [receiver].
  */
 internal object CastNotification {
     private const val TAG = "CastNotification"
     private const val CHANNEL_ID = "cast_remote"
     private const val NOTIFICATION_ID = 4210
+    private const val VOLUME_NOTIFICATION_ID = 4211
     private const val ACTION_PREFIX = "io.github.aedev.flow.cast."
     const val ACTION_PLAY_PAUSE = ACTION_PREFIX + "PLAY_PAUSE"
     const val ACTION_SEEK_BACK = ACTION_PREFIX + "SEEK_BACK"
     const val ACTION_SEEK_FORWARD = ACTION_PREFIX + "SEEK_FORWARD"
     const val ACTION_STOP = ACTION_PREFIX + "STOP"
     const val ACTION_TOGGLE_BUBBLE = ACTION_PREFIX + "TOGGLE_BUBBLE"
+    const val ACTION_VOL_DOWN = ACTION_PREFIX + "VOL_DOWN"
+    const val ACTION_VOL_UP = ACTION_PREFIX + "VOL_UP"
+    const val ACTION_VOL_MUTE = ACTION_PREFIX + "VOL_MUTE"
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var updateJob: Job? = null
+    private var volumeJob: Job? = null
     private var appContext: Context? = null
     private var title: String = ""
     private var receiverRegistered = false
@@ -60,14 +66,23 @@ internal object CastNotification {
                     delay(2_000)
                 }
             }
+        volumeJob?.cancel()
+        volumeJob =
+            scope.launch {
+                // Repost as soon as the TV's volume changes so the label never lags the real level.
+                DlnaCastManager.castVolume.collect { postVolume() }
+            }
     }
 
     fun hide() {
         updateJob?.cancel()
         updateJob = null
+        volumeJob?.cancel()
+        volumeJob = null
         CastMediaSession.stop()
         appContext?.let { context ->
             runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
+            runCatching { NotificationManagerCompat.from(context).cancel(VOLUME_NOTIFICATION_ID) }
             if (receiverRegistered) {
                 runCatching { context.unregisterReceiver(receiver) }
                 receiverRegistered = false
@@ -143,6 +158,36 @@ internal object CastNotification {
             .onFailure { Log.w(TAG, "notify failed: ${it.message}") }
     }
 
+    /** Second notification: TV volume buttons. A notification cannot host a real slider; the slider is in the panel. */
+    private fun postVolume() {
+        val context = appContext ?: return
+        val volume = DlnaCastManager.castVolume.value
+        val label = if (volume >= 0) "Vol $volume" else "Vol ?"
+        val builder =
+            NotificationCompat
+                .Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_logo)
+                .setContentTitle(context.getString(R.string.dlna_cast_volume) + ": " + (if (volume >= 0) "$volume" else "?"))
+                .setContentText(title)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setShowActionsInCompactView(0, 1, 2))
+                .addAction(0, "Vol -", action(ACTION_VOL_DOWN))
+                .addAction(0, label, action(ACTION_VOL_MUTE))
+                .addAction(0, "Vol +", action(ACTION_VOL_UP))
+        runCatching { NotificationManagerCompat.from(context).notify(VOLUME_NOTIFICATION_ID, builder.build()) }
+            .onFailure { Log.w(TAG, "volume notify failed: ${it.message}") }
+    }
+
+    private fun stepVolume(delta: Int) {
+        val current = DlnaCastManager.castVolume.value
+        if (current < 0) return
+        DlnaCastManager.setCastVolume(current + delta)
+    }
+
     private fun action(name: String): PendingIntent? {
         val context = appContext ?: return null
         val intent = Intent(name).setPackage(context.packageName)
@@ -182,6 +227,9 @@ internal object CastNotification {
                         return
                     }
                     ACTION_TOGGLE_BUBBLE -> DlnaCastManager.toggleBubble()
+                    ACTION_VOL_DOWN -> stepVolume(-5)
+                    ACTION_VOL_UP -> stepVolume(5)
+                    ACTION_VOL_MUTE -> DlnaCastManager.toggleCastMute()
                     else -> return
                 }
                 post()
@@ -198,6 +246,9 @@ internal object CastNotification {
                 addAction(ACTION_SEEK_FORWARD)
                 addAction(ACTION_STOP)
                 addAction(ACTION_TOGGLE_BUBBLE)
+                addAction(ACTION_VOL_DOWN)
+                addAction(ACTION_VOL_UP)
+                addAction(ACTION_VOL_MUTE)
             }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
