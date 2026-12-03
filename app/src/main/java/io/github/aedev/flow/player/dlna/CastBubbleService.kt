@@ -27,15 +27,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * The floating cast remote as a system overlay, so it stays on screen over other apps while the
- * TV plays. A draggable circle; tapping it toggles a small panel with the same controls as the
- * shade notification. Runs as a foreground service only while casting and only when the user has
- * granted "draw over other apps"; without that permission the in-player bubble is the fallback.
+ * The cast session's foreground service: it keeps the process (the proxy server relaying the
+ * stream to the TV, the media session and the notification) alive while the app is in the
+ * background, and it hosts the floating remote as a system overlay when the user has granted
+ * "draw over other apps". Without that permission the service still runs, just without the
+ * overlay; the in-player bubble is the fallback there.
  */
 internal class CastBubbleService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -52,20 +54,17 @@ internal class CastBubbleService : Service() {
         startId: Int,
     ): Int {
         if (intent?.action == ACTION_TOGGLE) {
-            // From the shade's show/hide button: flips the toggle; syncBubbleService() restarts or
-            // stops this service to match, and stopping the toggle off ends right after.
+            // From the shade's show/hide button; syncBubbleService() restarts this service, and
+            // the check below adds or drops the overlay views to match. The service itself keeps
+            // running while casting: it is what keeps the cast alive in the background.
             DlnaCastManager.setBubbleVisible(!DlnaCastManager.bubbleVisible.value)
-            if (!DlnaCastManager.bubbleVisible.value) {
-                stopSelf()
-                return START_NOT_STICKY
-            }
         }
         startForegroundWithNotice()
-        if (!Settings.canDrawOverlays(this)) {
-            stopSelf()
-            return START_NOT_STICKY
+        if (Settings.canDrawOverlays(this) && DlnaCastManager.bubbleVisible.value) {
+            if (bubble == null) showBubble()
+        } else {
+            removeOverlayViews()
         }
-        if (bubble == null) showBubble()
         return START_STICKY
     }
 
@@ -274,14 +273,20 @@ internal class CastBubbleService : Service() {
         }
     }
 
-    override fun onDestroy() {
+    private fun removeOverlayViews() {
         tickJob?.cancel()
+        tickJob = null
         val wm = windowManager
         bubble?.let { runCatching { wm?.removeView(it) } }
         panel?.let { runCatching { wm?.removeView(it) } }
         bubble = null
         panel = null
         panelTimes = null
+    }
+
+    override fun onDestroy() {
+        removeOverlayViews()
+        scope.cancel()
         super.onDestroy()
     }
 

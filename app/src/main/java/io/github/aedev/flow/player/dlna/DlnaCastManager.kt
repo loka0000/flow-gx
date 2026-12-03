@@ -105,13 +105,16 @@ object DlnaCastManager {
         syncBubbleService()
     }
 
-    /** Starts/stops the overlay bubble to match the cast + toggle state. */
+    /**
+     * Keeps the cast session service running for the whole cast (it holds the process alive in
+     * the background) and lets it show the overlay bubble only when the toggle and the
+     * draw-over-apps grant allow it.
+     */
     private fun syncBubbleService() {
         val context = appContext ?: return
-        val wantOverlay =
-            _currentDevice.value != null && _bubbleVisible.value && CastBubbleService.isAvailable(context)
-        _overlayBubble.value = wantOverlay
-        if (wantOverlay) CastBubbleService.start(context) else CastBubbleService.stop(context)
+        val casting = _currentDevice.value != null
+        _overlayBubble.value = casting && _bubbleVisible.value && CastBubbleService.isAvailable(context)
+        if (casting) CastBubbleService.start(context) else CastBubbleService.stop(context)
     }
 
     private val _phoneMuted = MutableStateFlow(true)
