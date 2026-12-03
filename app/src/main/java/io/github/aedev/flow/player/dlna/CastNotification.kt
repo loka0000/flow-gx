@@ -31,7 +31,7 @@ internal object CastNotification {
     private const val TAG = "CastNotification"
     private const val CHANNEL_ID = "cast_remote"
     private const val NOTIFICATION_ID = 4210
-    private const val VOLUME_NOTIFICATION_ID = 4211
+    private const val VOLUME_NOTIFICATION_ID = 4212
     private const val ACTION_PREFIX = "io.github.aedev.flow.cast."
     const val ACTION_PLAY_PAUSE = ACTION_PREFIX + "PLAY_PAUSE"
     const val ACTION_SEEK_BACK = ACTION_PREFIX + "SEEK_BACK"
