@@ -21,8 +21,10 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * The cast controls in the notification shade: play/pause, ±10s, a live progress bar and stop.
- * Lives only while a video cast is active. Actions arrive as broadcasts to [Receiver].
+ * The cast controls in the notification shade: a media card backed by [CastMediaSession], so it
+ * carries a draggable seek bar and the system volume keys drive the TV volume, plus actions for
+ * play/pause, ±10s, show/hide of the floating remote and stop. Lives only while a video cast is
+ * active. Actions arrive as broadcasts to [receiver].
  */
 internal object CastNotification {
     private const val TAG = "CastNotification"
@@ -49,6 +51,7 @@ internal object CastNotification {
         title = videoTitle
         ensureChannel()
         ensureReceiver()
+        CastMediaSession.start(context.applicationContext, videoTitle)
         updateJob?.cancel()
         updateJob =
             scope.launch {
@@ -62,6 +65,7 @@ internal object CastNotification {
     fun hide() {
         updateJob?.cancel()
         updateJob = null
+        CastMediaSession.stop()
         appContext?.let { context ->
             runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
             if (receiverRegistered) {
@@ -74,6 +78,7 @@ internal object CastNotification {
 
     private fun post() {
         val context = appContext ?: return
+        CastMediaSession.update()
         val playing = DlnaCastManager.castPlaying.value
         val positionSeconds = DlnaCastManager.castPosition.value / 1000
         val durationSeconds = DlnaCastManager.castDuration.value / 1000
@@ -84,6 +89,17 @@ internal object CastNotification {
             } else {
                 context.getString(stateText)
             }
+        val launchIntent =
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+                PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
+        val mediaStyle =
+            androidx.media.app.NotificationCompat
+                .MediaStyle()
+                .also { style -> CastMediaSession.token?.let { style.setMediaSession(it) } }
+                // Play/pause, the floating-remote toggle and stop stay visible when collapsed;
+                // ±10s and the seek bar are one expand away.
+                .setShowActionsInCompactView(1, 3, 4)
         val builder =
             NotificationCompat
                 .Builder(context, CHANNEL_ID)
@@ -94,23 +110,34 @@ internal object CastNotification {
                 .setOnlyAlertOnce(true)
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setStyle(mediaStyle)
+                .apply { launchIntent?.let { setContentIntent(it) } }
                 .addAction(android.R.drawable.ic_media_rew, context.getString(R.string.dlna_cast_seek_back), action(ACTION_SEEK_BACK))
                 .addAction(
                     if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                     context.getString(if (playing) R.string.dlna_cast_pause else R.string.dlna_cast_play),
                     action(ACTION_PLAY_PAUSE),
                 ).addAction(android.R.drawable.ic_media_ff, context.getString(R.string.dlna_cast_seek_forward), action(ACTION_SEEK_FORWARD))
-                .addAction(0, context.getString(R.string.dlna_cast_stop), action(ACTION_STOP))
                 .addAction(
                     0,
                     context.getString(
                         if (DlnaCastManager.bubbleVisible.value) R.string.dlna_cast_hide_bubble else R.string.dlna_cast_show_bubble,
                     ),
                     action(ACTION_TOGGLE_BUBBLE),
+                ).addAction(0, context.getString(R.string.dlna_cast_stop), action(ACTION_STOP))
+        // Without the draw-over-apps grant the floating remote can only live inside the player.
+        if (!CastBubbleService.isAvailable(context)) {
+            val overlaySettings =
+                PendingIntent.getActivity(
+                    context,
+                    7,
+                    Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:${context.packageName}"),
+                    ),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-        if (durationSeconds > 0) {
-            val percent = (positionSeconds * 100 / durationSeconds).toInt().coerceIn(0, 100)
-            builder.setProgress(100, percent, false)
+            builder.addAction(0, context.getString(R.string.dlna_cast_enable_overlay), overlaySettings)
         }
         runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build()) }
             .onFailure { Log.w(TAG, "notify failed: ${it.message}") }

@@ -51,6 +51,18 @@ internal class DlnaTransport(
     fun position(device: DlnaDevice): CastPosition =
         CastXml.positionInfo(sendWithResponse(device, "GetPositionInfo", "<InstanceID>0</InstanceID>"))
 
+    /** Same as [seek] but with the ABS_TIME unit; some renderers reject REL_TIME and accept only this. */
+    fun seekAbsTime(
+        device: DlnaDevice,
+        positionSeconds: Long,
+    ) {
+        val hours = positionSeconds / 3600
+        val minutes = (positionSeconds % 3600) / 60
+        val seconds = positionSeconds % 60
+        val target = String.format("%02d:%02d:%02d", hours, minutes, seconds)
+        send(device, "Seek", "<InstanceID>0</InstanceID><Unit>ABS_TIME</Unit><Target>$target</Target>")
+    }
+
     /** The renderer's master volume (0-100), or null when it has no RenderingControl or didn't answer. */
     fun volume(device: DlnaDevice): Int? =
         runCatching {

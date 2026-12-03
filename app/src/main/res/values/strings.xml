@@ -3107,7 +3107,10 @@
     <string name="dlna_cast_channel_name">TV casting</string>
     <string name="dlna_cast_remote_open">Open TV remote</string>
     <string name="dlna_cast_remote_close">Close TV remote</string>
-    <string name="dlna_cast_tv_only">TV only: phone stays silent and paused</string>
+    <string name="dlna_cast_phone_silent">Phone silent (TV keeps its sound)</string>
+    <string name="dlna_cast_phone_picture_off">Turn phone picture off</string>
+    <string name="dlna_cast_enable_overlay">Allow floating remote</string>
+    <string name="dlna_cast_bubble_notice">TV remote is floating on screen</string>
     <string name="dlna_cast_volume">TV volume</string>
     <string name="dlna_cast_failed">The TV could not play this video. Playing on the phone again.</string>
     <string name="dlna_cast_no_stream">This video can\'t be cast</string>

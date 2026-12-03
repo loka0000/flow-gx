@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.aedev.flow.R
-import io.github.aedev.flow.player.EnhancedPlayerManager
 import io.github.aedev.flow.player.dlna.DlnaCastManager
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -62,9 +61,14 @@ internal fun CastRemoteBubble() {
     val duration by DlnaCastManager.castDuration.collectAsStateWithLifecycle()
     val playing by DlnaCastManager.castPlaying.collectAsStateWithLifecycle()
     val volume by DlnaCastManager.castVolume.collectAsStateWithLifecycle()
-    val tvOnly by DlnaCastManager.tvOnly.collectAsStateWithLifecycle()
     val bubbleVisible by DlnaCastManager.bubbleVisible.collectAsStateWithLifecycle()
-    if (!bubbleVisible) return
+    val overlayBubble by DlnaCastManager.overlayBubble.collectAsStateWithLifecycle()
+    val phoneMuted by DlnaCastManager.phoneMuted.collectAsStateWithLifecycle()
+    val phonePictureOff by DlnaCastManager.phonePictureOff.collectAsStateWithLifecycle()
+    // The system overlay bubble covers every screen including this one; don't draw a second bubble.
+    if (!bubbleVisible || overlayBubble) return
+
+    // Phone-audio mute is applied by DlnaCastManager (works with the overlay bubble too).
 
     var expanded by remember { mutableStateOf(false) }
     var scrubPosition by remember { mutableFloatStateOf(0f) }
@@ -74,6 +78,19 @@ internal fun CastRemoteBubble() {
     var bubbleY by remember { mutableFloatStateOf(0f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        if (phonePictureOff && !expanded) {
+            // Picture-off: black out the player area; the bubble and the panel stay usable.
+            Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Text(
+                        text = stringResource(R.string.dlna_cast_remote_title, currentDevice.friendlyName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.5f),
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
+        }
         if (expanded) {
             Surface(
                 modifier =
@@ -188,22 +205,33 @@ internal fun CastRemoteBubble() {
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(R.string.dlna_cast_tv_only),
+                            text = stringResource(R.string.dlna_cast_phone_silent),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.9f),
                         )
                         Switch(
-                            checked = tvOnly,
-                            onCheckedChange = { checked ->
-                                DlnaCastManager.setTvOnly(checked)
-                                val playerManager = EnhancedPlayerManager.getInstance()
-                                if (checked) playerManager.pause() else playerManager.play()
-                            },
+                            checked = phoneMuted,
+                            onCheckedChange = { DlnaCastManager.setPhoneMuted(it) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dlna_cast_phone_picture_off),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.9f),
+                        )
+                        Switch(
+                            checked = phonePictureOff,
+                            onCheckedChange = { DlnaCastManager.setPhonePictureOff(it) },
                         )
                     }
                 }

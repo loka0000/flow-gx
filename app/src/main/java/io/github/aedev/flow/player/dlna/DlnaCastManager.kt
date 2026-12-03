@@ -42,6 +42,7 @@ object DlnaCastManager {
     private const val STOP_TIMEOUT_MS = 5_000L
     private const val SEGMENTED_START_TIMEOUT_MS = 10_000L
     private const val MUXED_START_TIMEOUT_MS = 30_000L
+    private const val SEEK_TOLERANCE_S = 4L
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val http =
@@ -90,12 +91,61 @@ object DlnaCastManager {
     /** Whether the floating remote bubble is on screen; toggled from the panel or the notification. */
     val bubbleVisible: StateFlow<Boolean> = _bubbleVisible.asStateFlow()
 
+    private val _overlayBubble = MutableStateFlow(false)
+    /** True when the floating remote lives in the system overlay service (draw-over-apps granted). */
+    val overlayBubble: StateFlow<Boolean> = _overlayBubble.asStateFlow()
+
     fun setBubbleVisible(visible: Boolean) {
         _bubbleVisible.value = visible
+        syncBubbleService()
     }
 
     fun toggleBubble() {
         _bubbleVisible.value = !_bubbleVisible.value
+        syncBubbleService()
+    }
+
+    /** Starts/stops the overlay bubble to match the cast + toggle state. */
+    private fun syncBubbleService() {
+        val context = appContext ?: return
+        val wantOverlay =
+            _currentDevice.value != null && _bubbleVisible.value && CastBubbleService.isAvailable(context)
+        _overlayBubble.value = wantOverlay
+        if (wantOverlay) CastBubbleService.start(context) else CastBubbleService.stop(context)
+    }
+
+    private val _phoneMuted = MutableStateFlow(true)
+    /** Phone-audio mute while casting: the TV keeps its sound, the phone stays silent. */
+    val phoneMuted: StateFlow<Boolean> = _phoneMuted.asStateFlow()
+
+    fun setPhoneMuted(muted: Boolean) {
+        _phoneMuted.value = muted
+        applyPhoneMute()
+    }
+
+    private fun applyPhoneMute() {
+        runCatching {
+            io.github.aedev.flow.player.EnhancedPlayerManager
+                .getInstance()
+                .getPlayer()
+                ?.volume = if (_phoneMuted.value) 0f else 1f
+        }
+    }
+
+    private val _phonePictureOff = MutableStateFlow(false)
+    /** Phone-picture switch while casting: the player area goes black, the TV keeps playing. */
+    val phonePictureOff: StateFlow<Boolean> = _phonePictureOff.asStateFlow()
+
+    fun setPhonePictureOff(off: Boolean) {
+        _phonePictureOff.value = off
+    }
+
+    private fun resetRemoteOptions() {
+        _tvOnly.value = true
+        _bubbleVisible.value = true
+        _phoneMuted.value = true
+        _phonePictureOff.value = false
+        volumeBeforeMute = -1
     }
 
     // Volume the mute button returns to; the renderer's level before it was muted.
@@ -257,8 +307,7 @@ object DlnaCastManager {
         if (ladder.isEmpty()) return false
 
         _castDuration.value = durationSeconds * 1000
-        _tvOnly.value = true
-        _bubbleVisible.value = true
+        resetRemoteOptions()
         castJob?.cancel()
         _castsSong.value = false
         castJob =
@@ -318,7 +367,11 @@ object DlnaCastManager {
                 _castPlaying.value = false
                 _castVolume.value = -1
                 _bubbleVisible.value = true
+                _phoneMuted.value = true
+                _phonePictureOff.value = false
                 CastNotification.hide()
+                _overlayBubble.value = false
+                appContext?.let { CastBubbleService.stop(it) }
                 onAllFailed()
             }
         return true
@@ -379,6 +432,8 @@ object DlnaCastManager {
         if (pollPosition) refreshCastVolume()
         if (pollPosition) startPositionPolling(device)
         if (pollPosition) appContext?.let { CastNotification.show(it, item.title) }
+        if (pollPosition) syncBubbleService()
+        if (pollPosition) applyPhoneMute()
     }
 
     private suspend fun awaitPlaying(
@@ -418,10 +473,16 @@ object DlnaCastManager {
                 _castVolume.value = -1
                 _castPosition.value = 0
                 _castDuration.value = 0
-                _tvOnly.value = true
-                _bubbleVisible.value = true
-                volumeBeforeMute = -1
+                resetRemoteOptions()
                 CastNotification.hide()
+                _overlayBubble.value = false
+                appContext?.let { CastBubbleService.stop(it) }
+                runCatching {
+                    io.github.aedev.flow.player.EnhancedPlayerManager
+                        .getInstance()
+                        .getPlayer()
+                        ?.volume = 1f
+                }
             }
         }
     }
@@ -467,29 +528,50 @@ object DlnaCastManager {
     fun seekRelative(deltaSeconds: Long) {
         val device = _currentDevice.value ?: return
         val durationSeconds = (_castDuration.value / 1000).coerceAtLeast(0)
-        val target = ((_castPosition.value / 1000) + deltaSeconds).coerceIn(0, durationSeconds.coerceAtLeast(0))
-        scope.launch {
-            try {
-                transport.seek(device, target)
-                _castPosition.value = target * 1000
-            } catch (e: Exception) {
-                Log.e(TAG, "seekRelative failed: ${e.message}")
-            }
-        }
+        val target = ((_castPosition.value / 1000) + deltaSeconds).coerceIn(0, durationSeconds)
+        scope.launch { seekVerified(device, target) }
     }
 
     /** Seeks the renderer to [positionMs]; used by the remote bar's progress slider. */
     fun castSeekTo(positionMs: Long) {
         val device = _currentDevice.value ?: return
         val target = (positionMs / 1000).coerceAtLeast(0)
-        scope.launch {
-            try {
-                transport.seek(device, target)
-                _castPosition.value = target * 1000
-            } catch (e: Exception) {
-                Log.e(TAG, "castSeekTo failed: ${e.message}")
-            }
+        scope.launch { seekVerified(device, target) }
+    }
+
+    /**
+     * Sends the seek as REL_TIME, then confirms with GetPositionInfo: some renderers answer OK but
+     * ignore REL_TIME, so when the position doesn't move to the target the seek is retried as
+     * ABS_TIME. While playing, a position within [SEEK_TOLERANCE_S] of the target counts.
+     */
+    private suspend fun seekVerified(
+        device: DlnaDevice,
+        targetSeconds: Long,
+    ) {
+        val before = runCatching { transport.position(device).position }.getOrNull()
+        try {
+            transport.seek(device, targetSeconds)
+        } catch (e: Exception) {
+            Log.e(TAG, "seek REL_TIME failed: ${e.message}")
         }
+        delay(1_500)
+        val after = runCatching { transport.position(device).position }.getOrNull()
+        val reached =
+            after != null &&
+                (kotlin.math.abs(after - targetSeconds) <= SEEK_TOLERANCE_S ||
+                    (before != null && kotlin.math.abs(after - targetSeconds) < kotlin.math.abs(before - targetSeconds)))
+        if (reached) {
+            after?.let { _castPosition.value = it * 1000 }
+            return
+        }
+        Log.w(TAG, "REL_TIME seek ignored (at $after, wanted $targetSeconds), retrying as ABS_TIME")
+        try {
+            transport.seekAbsTime(device, targetSeconds)
+        } catch (e: Exception) {
+            Log.e(TAG, "seek ABS_TIME failed: ${e.message}")
+        }
+        delay(1_000)
+        runCatching { transport.position(device).position }.getOrNull()?.let { _castPosition.value = it * 1000 }
     }
 
     fun setCastVolume(volume: Int) {
