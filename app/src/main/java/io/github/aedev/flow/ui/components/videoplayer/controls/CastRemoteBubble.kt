@@ -64,7 +64,6 @@ internal fun CastRemoteBubble() {
     val bubbleVisible by DlnaCastManager.bubbleVisible.collectAsStateWithLifecycle()
     val overlayBubble by DlnaCastManager.overlayBubble.collectAsStateWithLifecycle()
     val phoneMuted by DlnaCastManager.phoneMuted.collectAsStateWithLifecycle()
-    val phonePictureOff by DlnaCastManager.phonePictureOff.collectAsStateWithLifecycle()
     // The system overlay bubble covers every screen including this one; don't draw a second bubble.
     if (!bubbleVisible || overlayBubble) return
 
@@ -78,19 +77,6 @@ internal fun CastRemoteBubble() {
     var bubbleY by remember { mutableFloatStateOf(0f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (phonePictureOff && !expanded) {
-            // Picture-off: black out the player area; the bubble and the panel stay usable.
-            Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Text(
-                        text = stringResource(R.string.dlna_cast_remote_title, currentDevice.friendlyName),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.5f),
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
-            }
-        }
         if (expanded) {
             Surface(
                 modifier =
@@ -275,5 +261,28 @@ private fun formatCastTime(totalSeconds: Long): String {
         String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
         String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+
+/**
+ * The picture-off cover: blacks out Flow's own player area while the TV keeps playing. Independent
+ * of the bubble so it also works when the floating remote lives in the system overlay.
+ */
+@Composable
+internal fun CastPictureOffCover() {
+    val device by DlnaCastManager.currentDevice.collectAsStateWithLifecycle()
+    val phonePictureOff by DlnaCastManager.phonePictureOff.collectAsStateWithLifecycle()
+    val currentDevice = device ?: return
+    if (!phonePictureOff) return
+    Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = stringResource(R.string.dlna_cast_remote_title, currentDevice.friendlyName),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.5f),
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
     }
 }
