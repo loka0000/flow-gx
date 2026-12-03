@@ -20,6 +20,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import io.github.aedev.flow.R
@@ -29,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -112,20 +114,30 @@ internal class CastBubbleService : Service() {
             setColor(0xB8000000.toInt())
         }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun bubbleSizePx(): Int = dp(CastBubblePrefs.sizeDp.value)
+
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var panelParams: WindowManager.LayoutParams? = null
+
     private fun showBubble() {
+        CastBubblePrefs.ensureInit(this)
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         windowManager = wm
-        val size = (52 * resources.displayMetrics.density).toInt()
+        val size = bubbleSizePx()
         val icon =
             TextView(this).apply {
                 text = "📺"
-                textSize = 22f
+                textSize = CastBubblePrefs.sizeDp.value * 0.42f
                 gravity = Gravity.CENTER
                 background = circleBackground()
+                alpha = CastBubblePrefs.alphaPct.value / 100f
             }
         val params = overlayParams(size, size)
-        params.x = (24 * resources.displayMetrics.density).toInt()
-        params.y = (220 * resources.displayMetrics.density).toInt()
+        params.x = dp(24)
+        params.y = dp(220)
+        bubbleParams = params
         var downX = 0f
         var downY = 0f
         var startX = 0
@@ -148,7 +160,8 @@ internal class CastBubbleService : Service() {
                     if (moved) {
                         params.x = startX + dx
                         params.y = startY + dy
-                        wm.updateViewLayout(icon, params)
+                        runCatching { wm.updateViewLayout(icon, params) }
+                        placePanel()
                     }
                     true
                 }
@@ -164,28 +177,100 @@ internal class CastBubbleService : Service() {
         tickJob?.cancel()
         tickJob =
             scope.launch {
-                while (true) {
-                    updatePanelText()
-                    delay(2_000)
+                launch {
+                    while (true) {
+                        updatePanel()
+                        delay(2_000)
+                    }
                 }
+                launch { DlnaCastManager.castVolume.collect { updatePanel() } }
+                launch { DlnaCastManager.castPlaying.collect { updatePanel() } }
+                launch { combine(CastBubblePrefs.sizeDp, CastBubblePrefs.alphaPct) { _, _ -> Unit }.collect { applyBubbleStyle() } }
             }
+    }
+
+    /** Applies the saved size and opacity to the live circle, and keeps an open panel next to it. */
+    private fun applyBubbleStyle() {
+        val view = bubble as? TextView ?: return
+        val params = bubbleParams ?: return
+        val size = bubbleSizePx()
+        params.width = size
+        params.height = size
+        view.textSize = CastBubblePrefs.sizeDp.value * 0.42f
+        view.alpha = CastBubblePrefs.alphaPct.value / 100f
+        runCatching { windowManager?.updateViewLayout(view, params) }
+        placePanel()
     }
 
     private fun panelButton(label: String): Button =
         Button(this).apply {
             text = label
+            textSize = 11f
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+
+    private fun weighted(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+
+    private fun label(text: String): TextView =
+        TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
             textSize = 12f
         }
 
     private var panelTimes: TextView? = null
+    private var panelPosition: SeekBar? = null
+    private var panelVolume: SeekBar? = null
+    private var panelVolumeLabel: TextView? = null
+    private var panelPlayButton: Button? = null
+    private var scrubbingPosition = false
+    private var scrubbingVolume = false
+
+    private fun closePanel() {
+        val wm = windowManager
+        panel?.let { runCatching { wm?.removeView(it) } }
+        panel = null
+        panelParams = null
+        panelTimes = null
+        panelPosition = null
+        panelVolume = null
+        panelVolumeLabel = null
+        panelPlayButton = null
+        scrubbingPosition = false
+        scrubbingVolume = false
+    }
+
+    private fun seekBar(
+        max: Int,
+        onStart: () -> Unit = {},
+        onChange: (Int) -> Unit = {},
+        onCommit: (Int) -> Unit,
+    ): SeekBar =
+        SeekBar(this).apply {
+            this.max = max
+            setOnSeekBarChangeListener(
+                object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(
+                        seekBar: SeekBar,
+                        progress: Int,
+                        fromUser: Boolean,
+                    ) {
+                        if (fromUser) onChange(progress)
+                    }
+
+                    override fun onStartTrackingTouch(seekBar: SeekBar) = onStart()
+
+                    override fun onStopTrackingTouch(seekBar: SeekBar) = onCommit(seekBar.progress)
+                },
+            )
+        }
 
     private fun togglePanel() {
         val wm = windowManager ?: return
-        val existing = panel
-        if (existing != null) {
-            wm.removeView(existing)
-            panel = null
-            panelTimes = null
+        if (panel != null) {
+            closePanel()
             return
         }
         val times =
@@ -195,71 +280,166 @@ internal class CastBubbleService : Service() {
                 gravity = Gravity.CENTER
             }
         panelTimes = times
-        val controls =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+        val position =
+            seekBar(
+                max = 1,
+                onStart = { scrubbingPosition = true },
+                onChange = { p -> times.text = "${formatTime(p.toLong())} / ${formatTime(DlnaCastManager.castDuration.value / 1000)}" },
+                onCommit = { p ->
+                    DlnaCastManager.castSeekTo(p.toLong() * 1000)
+                    scrubbingPosition = false
+                },
+            )
+        panelPosition = position
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        controls.addView(panelButton("-10s").apply { setOnClickListener { DlnaCastManager.seekRelative(-10) } }, weighted())
+        val playButton =
+            panelButton(if (DlnaCastManager.castPlaying.value) "⏸" else "▶").apply {
+                setOnClickListener { DlnaCastManager.toggleCastPlayback() }
             }
-        val playing = DlnaCastManager.castPlaying.value
-        controls.addView(panelButton("-10s").apply { setOnClickListener { DlnaCastManager.seekRelative(-10) } })
+        panelPlayButton = playButton
+        controls.addView(playButton, weighted())
+        controls.addView(panelButton("+10s").apply { setOnClickListener { DlnaCastManager.seekRelative(10) } }, weighted())
         controls.addView(
-            panelButton(if (playing) "⏸" else "▶").apply {
-                setOnClickListener {
-                    DlnaCastManager.toggleCastPlayback()
-                    text = if (DlnaCastManager.castPlaying.value) "⏸" else "▶"
-                }
+            panelButton("Stop").apply {
+                setTextColor(0xFFFF6B6B.toInt())
+                setOnClickListener { DlnaCastManager.disconnect() }
             },
+            weighted(),
         )
-        controls.addView(panelButton("+10s").apply { setOnClickListener { DlnaCastManager.seekRelative(10) } })
-        if (DlnaCastManager.castVolume.value >= 0) {
-            controls.addView(panelButton("Vol -").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value - 5) } })
-            controls.addView(panelButton("Vol +").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value + 5) } })
-        }
-        controls.addView(panelButton("✕").apply { setOnClickListener { DlnaCastManager.disconnect() } })
-        val options =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-            }
+
+        val volumeLabel = label("TV volume")
+        panelVolumeLabel = volumeLabel
+        val volume =
+            seekBar(
+                max = 100,
+                onStart = { scrubbingVolume = true },
+                onChange = { p -> volumeLabel.text = "TV volume: $p" },
+                onCommit = { p ->
+                    DlnaCastManager.setCastVolume(p)
+                    scrubbingVolume = false
+                },
+            )
+        panelVolume = volume
+        val volumeButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        volumeButtons.addView(
+            panelButton("Vol -").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value - 5) } },
+            weighted(),
+        )
+        volumeButtons.addView(panelButton("Mute").apply { setOnClickListener { DlnaCastManager.toggleCastMute() } }, weighted())
+        volumeButtons.addView(
+            panelButton("Vol +").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value + 5) } },
+            weighted(),
+        )
+
+        val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         options.addView(
-            panelButton("Phone sound").apply {
+            panelButton(if (DlnaCastManager.phoneMuted.value) "Phone muted" else "Phone sound").apply {
                 setOnClickListener {
                     DlnaCastManager.setPhoneMuted(!DlnaCastManager.phoneMuted.value)
                     text = if (DlnaCastManager.phoneMuted.value) "Phone muted" else "Phone sound"
                 }
             },
+            weighted(),
         )
         options.addView(
             panelButton("Picture off").apply {
-                setOnClickListener {
-                    DlnaCastManager.setPhonePictureOff(!DlnaCastManager.phonePictureOff.value)
-                }
+                setOnClickListener { DlnaCastManager.setPhonePictureOff(!DlnaCastManager.phonePictureOff.value) }
             },
+            weighted(),
         )
+
+        val sizeLabel = label("Circle size: ${CastBubblePrefs.sizeDp.value}")
+        val sizeBar =
+            seekBar(
+                max = CastBubblePrefs.SIZE_MAX - CastBubblePrefs.SIZE_MIN,
+                onChange = { p ->
+                    CastBubblePrefs.setSizeDp(p + CastBubblePrefs.SIZE_MIN)
+                    sizeLabel.text = "Circle size: ${p + CastBubblePrefs.SIZE_MIN}"
+                },
+                onCommit = {},
+            ).apply { progress = CastBubblePrefs.sizeDp.value - CastBubblePrefs.SIZE_MIN }
+        val alphaLabel = label("Circle opacity: ${CastBubblePrefs.alphaPct.value}%")
+        val alphaBar =
+            seekBar(
+                max = CastBubblePrefs.ALPHA_MAX - CastBubblePrefs.ALPHA_MIN,
+                onChange = { p ->
+                    CastBubblePrefs.setAlphaPct(p + CastBubblePrefs.ALPHA_MIN)
+                    alphaLabel.text = "Circle opacity: ${p + CastBubblePrefs.ALPHA_MIN}%"
+                },
+                onCommit = {},
+            ).apply { progress = CastBubblePrefs.alphaPct.value - CastBubblePrefs.ALPHA_MIN }
+
         val layout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 background =
                     GradientDrawable().apply {
                         cornerRadius = 16 * resources.displayMetrics.density
-                        setColor(0xD9000000.toInt())
+                        setColor(0xE6000000.toInt())
                     }
                 addView(times)
+                addView(position)
                 addView(controls)
+                addView(volumeLabel)
+                addView(volume)
+                addView(volumeButtons)
                 addView(options)
+                addView(sizeLabel)
+                addView(sizeBar)
+                addView(alphaLabel)
+                addView(alphaBar)
             }
-        val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
-        params.gravity = Gravity.CENTER
-        wm.addView(layout, params)
+        val params = overlayParams(dp(290), WindowManager.LayoutParams.WRAP_CONTENT)
+        panelParams = params
         panel = layout
-        updatePanelText()
+        updatePanel()
+        placePanel()
+        wm.addView(layout, params)
     }
 
-    private fun updatePanelText() {
-        val times = panelTimes ?: return
+    /** Puts the panel right beside the circle: to its right, or to its left when there is no room. */
+    private fun placePanel() {
+        val wm = windowManager ?: return
+        val view = panel ?: return
+        val params = panelParams ?: return
+        val circle = bubbleParams ?: return
+        val dm = resources.displayMetrics
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.AT_MOST),
+        )
+        val width = view.measuredWidth
+        val height = view.measuredHeight
+        val gap = dp(8)
+        var x = circle.x + bubbleSizePx() + gap
+        if (x + width > dm.widthPixels) x = circle.x - width - gap
+        x = x.coerceIn(0, maxOf(0, dm.widthPixels - width))
+        val y = circle.y.coerceIn(0, maxOf(0, dm.heightPixels - height))
+        params.x = x
+        params.y = y
+        if (view.isAttachedToWindow) runCatching { wm.updateViewLayout(view, params) }
+    }
+
+    private fun updatePanel() {
         val positionSeconds = DlnaCastManager.castPosition.value / 1000
         val durationSeconds = DlnaCastManager.castDuration.value / 1000
-        times.text = "${formatTime(positionSeconds)} / ${formatTime(durationSeconds)}"
+        if (!scrubbingPosition) {
+            panelTimes?.text = "${formatTime(positionSeconds)} / ${formatTime(durationSeconds)}"
+            panelPosition?.let {
+                it.max = durationSeconds.toInt().coerceAtLeast(1)
+                it.progress = positionSeconds.toInt().coerceIn(0, it.max)
+            }
+        }
+        panelPlayButton?.text = if (DlnaCastManager.castPlaying.value) "⏸" else "▶"
+        val volume = DlnaCastManager.castVolume.value
+        panelVolume?.isEnabled = volume >= 0
+        if (!scrubbingVolume) {
+            panelVolumeLabel?.text = if (volume >= 0) "TV volume: $volume" else "TV volume: not reported by the TV"
+            if (volume >= 0) panelVolume?.progress = volume
+        }
     }
 
     private fun formatTime(totalSeconds: Long): String {
@@ -276,12 +456,11 @@ internal class CastBubbleService : Service() {
     private fun removeOverlayViews() {
         tickJob?.cancel()
         tickJob = null
+        closePanel()
         val wm = windowManager
         bubble?.let { runCatching { wm?.removeView(it) } }
-        panel?.let { runCatching { wm?.removeView(it) } }
         bubble = null
-        panel = null
-        panelTimes = null
+        bubbleParams = null
     }
 
     override fun onDestroy() {

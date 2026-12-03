@@ -37,6 +37,7 @@ internal object SettingsIndex {
             HistoryIndex.all +
             WellbeingIndex.all +
             SecurityIndex.all +
+            CastIndex.all +
             WidgetsIndex.all +
             DiagnosticsIndex.all +
             AboutIndex.all

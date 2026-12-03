@@ -150,7 +150,8 @@ object DlnaCastManager {
 
     private fun resetRemoteOptions() {
         _tvOnly.value = true
-        _bubbleVisible.value = true
+        appContext?.let { CastBubblePrefs.ensureInit(it) }
+        _bubbleVisible.value = CastBubblePrefs.enabled.value
         _phoneMuted.value = true
         _phonePictureOff.value = false
         volumeBeforeMute = -1

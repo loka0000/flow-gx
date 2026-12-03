@@ -205,6 +205,10 @@ internal fun SettingsDetail(
             SecurityScreen(onBack = onBack, highlight = target.highlight)
         }
 
+        SettingsDestination.CAST -> {
+            io.github.aedev.flow.ui.screens.settings.cast.CastSettingsScreen(onBack = onBack, highlight = target.highlight)
+        }
+
         SettingsDestination.WIDGETS -> {
             WidgetsSettingsScreen(onBack = onBack, highlight = target.highlight)
         }

@@ -98,6 +98,7 @@ internal object DestinationIndex {
             SettingsDestination.WELLBEING -> R.string.settings_wellbeing_summary
             SettingsDestination.SECURITY -> R.string.settings_security_summary
             SettingsDestination.WIDGETS -> R.string.settings_widgets_summary
+            SettingsDestination.CAST -> R.string.settings_cast_summary
             SettingsDestination.ABOUT -> R.string.settings_about_summary
             SettingsDestination.DIAGNOSTICS -> R.string.settings_item_diagnostics_subtitle
             SettingsDestination.REMOTE_GUIDE -> R.string.tv_remote_guide_subtitle
