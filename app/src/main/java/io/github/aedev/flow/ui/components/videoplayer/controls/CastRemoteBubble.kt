@@ -64,6 +64,7 @@ internal fun CastRemoteBubble() {
     val bubbleVisible by DlnaCastManager.bubbleVisible.collectAsStateWithLifecycle()
     val overlayBubble by DlnaCastManager.overlayBubble.collectAsStateWithLifecycle()
     val phoneMuted by DlnaCastManager.phoneMuted.collectAsStateWithLifecycle()
+    val phonePictureOff by DlnaCastManager.phonePictureOff.collectAsStateWithLifecycle()
     // The system overlay bubble covers every screen including this one; don't draw a second bubble.
     if (!bubbleVisible || overlayBubble) return
 
