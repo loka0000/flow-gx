@@ -22,8 +22,10 @@ import java.util.Locale
 
 /**
  * The cast controls in the notification shade: a media card backed by [CastMediaSession], so it
- * carries a draggable seek bar plus actions for play/pause, ±10s, show/hide of the floating remote
- * and stop. A second small notification carries TV volume (Vol -, level / mute, Vol +); the phone's
+ * carries a draggable seek bar plus play/pause. A second card ([postControls]) is a custom
+ * RemoteViews layout with buttons for ±10s, show/hide of the floating remote, stop and TV
+ * volume (Vol -, level / mute, Vol +); it does not depend on the OEM media template, which
+ * drops notification actions on some devices (HONOR/MagicOS). The phone's
  * own volume keys are never touched. Lives only while a video cast is
  * active. Actions arrive as broadcasts to [receiver].
  */
@@ -31,7 +33,8 @@ internal object CastNotification {
     private const val TAG = "CastNotification"
     private const val CHANNEL_ID = "cast_remote"
     private const val NOTIFICATION_ID = 4210
-    private const val VOLUME_NOTIFICATION_ID = 4212
+    private const val CONTROLS_NOTIFICATION_ID = 4212
+    private const val VOLUME_NOTIFICATION_ID = 4213
     private const val ACTION_PREFIX = "io.github.aedev.flow.cast."
     const val ACTION_PLAY_PAUSE = ACTION_PREFIX + "PLAY_PAUSE"
     const val ACTION_SEEK_BACK = ACTION_PREFIX + "SEEK_BACK"
@@ -73,9 +76,13 @@ internal object CastNotification {
         volumeJob?.cancel()
         volumeJob =
             scope.launch {
-                // Repost as soon as the TV's volume changes so the label never lags the real level.
-                DlnaCastManager.castVolume.collect { runCatching { postVolume() } }
+                // Repost the controls card as soon as the TV's volume or the circle toggle
+                // changes so its labels never lag the real state.
+                launch { DlnaCastManager.castVolume.collect { runCatching { postVolume() } } }
+                launch { DlnaCastManager.bubbleVisible.collect { runCatching { postControls() } } }
             }
+        runCatching { postControls() }
+        runCatching { postVolume() }
     }
 
     fun hide() {
@@ -86,6 +93,7 @@ internal object CastNotification {
         CastMediaSession.stop()
         appContext?.let { context ->
             runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
+            runCatching { NotificationManagerCompat.from(context).cancel(CONTROLS_NOTIFICATION_ID) }
             runCatching { NotificationManagerCompat.from(context).cancel(VOLUME_NOTIFICATION_ID) }
             if (receiverRegistered) {
                 runCatching { context.unregisterReceiver(receiver) }
@@ -162,28 +170,75 @@ internal object CastNotification {
             .onFailure { Log.w(TAG, "notify failed: ${it.message}") }
     }
 
-    /** Second notification: TV volume buttons. A notification cannot host a real slider; the slider is in the panel. */
+    /**
+     * gx6: the controls card. The HONOR (MagicOS) media template drops notification actions and
+     * the session's rewind/ff/stop in its collapsed view, so the seek/circle/stop controls live
+     * in this single-row RemoteViews card: it renders identically on every shade, always fully
+     * visible (collapsed custom views are height-capped, so it stays one row). The media card
+     * above stays for its draggable seek bar and play/pause.
+     */
+    private fun postControls() {
+        val context = appContext ?: return
+        val views =
+            android.widget.RemoteViews(context.packageName, R.layout.cast_controls_notification).apply {
+                action(ACTION_SEEK_BACK)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_back, it) }
+                action(ACTION_SEEK_FORWARD)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_forward, it) }
+                action(ACTION_STOP)?.let { setOnClickPendingIntent(R.id.cast_btn_stop, it) }
+                setTextViewText(R.id.cast_btn_stop, context.getString(R.string.dlna_cast_stop))
+                setTextViewText(
+                    R.id.cast_btn_circle,
+                    context.getString(
+                        if (DlnaCastManager.bubbleVisible.value) {
+                            R.string.dlna_cast_hide_remote_short
+                        } else {
+                            R.string.dlna_cast_show_remote_short
+                        },
+                    ),
+                )
+                setOnClickPendingIntent(R.id.cast_btn_circle, CastBubbleService.togglePendingIntent(context))
+            }
+        customCard(context, views, CONTROLS_NOTIFICATION_ID, "controls")
+    }
+
+    /** gx6: TV volume row (Vol -, level / mute, Vol +) as a custom card; see [postControls]. */
     private fun postVolume() {
         val context = appContext ?: return
         val volume = DlnaCastManager.castVolume.value
-        val label = if (volume >= 0) "Vol $volume" else "Vol ?"
+        val views =
+            android.widget.RemoteViews(context.packageName, R.layout.cast_volume_notification).apply {
+                action(ACTION_VOL_DOWN)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_down, it) }
+                action(ACTION_VOL_UP)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_up, it) }
+                action(ACTION_VOL_MUTE)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_level, it) }
+                setTextViewText(R.id.cast_btn_vol_level, if (volume >= 0) "Vol $volume" else "Vol ?")
+            }
+        customCard(context, views, VOLUME_NOTIFICATION_ID, "volume")
+    }
+
+    private fun customCard(
+        context: Context,
+        views: android.widget.RemoteViews,
+        notificationId: Int,
+        tag: String,
+    ) {
+        val launchIntent =
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+                PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
         val builder =
             NotificationCompat
                 .Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_logo)
-                .setContentTitle(context.getString(R.string.dlna_cast_volume) + ": " + (if (volume >= 0) "$volume" else "?"))
-                .setContentText(title)
+                .setCustomContentView(views)
+                .setCustomBigContentView(views)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setShowActionsInCompactView(0, 1, 2))
-                .addAction(0, "Vol -", action(ACTION_VOL_DOWN))
-                .addAction(0, label, action(ACTION_VOL_MUTE))
-                .addAction(0, "Vol +", action(ACTION_VOL_UP))
-        runCatching { NotificationManagerCompat.from(context).notify(VOLUME_NOTIFICATION_ID, builder.build()) }
-            .onFailure { Log.w(TAG, "volume notify failed: ${it.message}") }
+                .apply { launchIntent?.let { setContentIntent(it) } }
+        runCatching { NotificationManagerCompat.from(context).notify(notificationId, builder.build()) }
+            .onFailure { Log.w(TAG, "$tag notify failed: ${it.message}") }
     }
 
     private fun stepVolume(delta: Int) {

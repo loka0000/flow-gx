@@ -61,12 +61,14 @@ internal class CastBubbleService : Service() {
             // running while casting: it is what keeps the cast alive in the background.
             DlnaCastManager.setBubbleVisible(!DlnaCastManager.bubbleVisible.value)
         }
-        startForegroundWithNotice()
         if (Settings.canDrawOverlays(this) && DlnaCastManager.bubbleVisible.value) {
             if (bubble == null) showBubble()
         } else {
             removeOverlayViews()
         }
+        // gx6: refresh the notice AFTER the overlay views settle so it tells the truth about
+        // whether the remote is actually floating.
+        startForegroundWithNotice()
         return START_STICKY
     }
 
@@ -80,14 +82,44 @@ internal class CastBubbleService : Service() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(this, 1, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
-        val notification: Notification =
+        val floating = bubble != null
+        val wantsBubbleButNoPermission = !Settings.canDrawOverlays(this) && DlnaCastManager.bubbleVisible.value
+        val builder =
             NotificationCompat
                 .Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_logo)
-                .setContentTitle(getString(R.string.dlna_cast_bubble_notice))
                 .setOngoing(true)
-                .apply { launch?.let { setContentIntent(it) } }
-                .build()
+        when {
+            floating -> {
+                builder
+                    .setContentTitle(getString(R.string.dlna_cast_bubble_notice))
+                    .apply { launch?.let { setContentIntent(it) } }
+            }
+            wantsBubbleButNoPermission -> {
+                // Honest state: the remote cannot float without the draw-over-apps grant;
+                // tapping the notice opens the permission screen.
+                val overlaySettings =
+                    PendingIntent.getActivity(
+                        this,
+                        2,
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:$packageName"),
+                        ),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                builder
+                    .setContentTitle(getString(R.string.dlna_cast_bubble_notice_permission))
+                    .setContentText(getString(R.string.dlna_cast_bubble_notice_permission_hint))
+                    .setContentIntent(overlaySettings)
+            }
+            else -> {
+                builder
+                    .setContentTitle(getString(R.string.dlna_cast_bubble_notice_casting))
+                    .apply { launch?.let { setContentIntent(it) } }
+            }
+        }
+        val notification: Notification = builder.build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {

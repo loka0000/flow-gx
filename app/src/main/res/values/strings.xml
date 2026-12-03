@@ -3123,6 +3123,11 @@
     <string name="dlna_cast_phone_picture_off">Turn phone picture off</string>
     <string name="dlna_cast_enable_overlay">Allow floating remote</string>
     <string name="dlna_cast_bubble_notice">TV remote is floating on screen</string>
+    <string name="dlna_cast_bubble_notice_casting">Casting to TV</string>
+    <string name="dlna_cast_bubble_notice_permission">Floating remote needs \'Draw over other apps\'</string>
+    <string name="dlna_cast_bubble_notice_permission_hint">Tap to allow Flow GX to show the circle over other apps</string>
+    <string name="dlna_cast_show_remote_short">Show remote</string>
+    <string name="dlna_cast_hide_remote_short">Hide remote</string>
     <string name="dlna_cast_volume">TV volume</string>
     <string name="dlna_cast_failed">The TV could not play this video. Playing on the phone again.</string>
     <string name="dlna_cast_no_stream">This video can\'t be cast</string>

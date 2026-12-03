@@ -5836,4 +5836,11 @@
     <string name="search_instead_for">ابحث بدلًا من ذلك عن %1$s</string>
     <string name="search_did_you_mean">هل تقصد %1$s</string>
     <string name="player_live_time_behind">-%1$s</string>
+    <!-- gx6: casting notices and controls card -->
+    <string name="dlna_cast_bubble_notice">الريموت عائم على الشاشة</string>
+    <string name="dlna_cast_bubble_notice_casting">جاري التشغيل على التلفاز</string>
+    <string name="dlna_cast_bubble_notice_permission">الريموت العائم محتاج إذن "العرض فوق التطبيقات"</string>
+    <string name="dlna_cast_bubble_notice_permission_hint">اضغط للسماح لـ Flow GX بإظهار الدائرة فوق التطبيقات</string>
+    <string name="dlna_cast_show_remote_short">إظهار الريموت</string>
+    <string name="dlna_cast_hide_remote_short">إخفاء الريموت</string>
 </resources>

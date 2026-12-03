@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gx6: custom controls card for casting. The HONOR (MagicOS) media template drops
+     notification actions and session rewind/ff in its collapsed view, so the seek, circle
+     and stop buttons live in this RemoteViews card which renders the same on every shade.
+     One compact row: collapsed custom views are height-capped, so nothing taller survives. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:weightSum="4">
+
+    <Button
+        android:id="@+id/cast_btn_seek_back"
+        style="?android:attr/borderlessButtonStyle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="-10s"
+        android:textSize="12sp" />
+
+    <Button
+        android:id="@+id/cast_btn_seek_forward"
+        style="?android:attr/borderlessButtonStyle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="+10s"
+        android:textSize="12sp" />
+
+    <Button
+        android:id="@+id/cast_btn_circle"
+        style="?android:attr/borderlessButtonStyle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textSize="11sp" />
+
+    <Button
+        android:id="@+id/cast_btn_stop"
+        style="?android:attr/borderlessButtonStyle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textSize="11sp" />
+</LinearLayout>

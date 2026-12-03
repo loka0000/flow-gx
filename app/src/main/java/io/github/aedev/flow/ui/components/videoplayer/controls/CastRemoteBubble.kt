@@ -66,7 +66,33 @@ internal fun CastRemoteBubble() {
     val phoneMuted by DlnaCastManager.phoneMuted.collectAsStateWithLifecycle()
     val phonePictureOff by DlnaCastManager.phonePictureOff.collectAsStateWithLifecycle()
     // The system overlay bubble covers every screen including this one; don't draw a second bubble.
-    if (!bubbleVisible || overlayBubble) return
+    if (overlayBubble) return
+
+    // gx6: the remote was hidden (from its own close button, the shade card or settings) -
+    // leave a small chip in the player corner so it can always be brought back without hunting.
+    if (!bubbleVisible) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Surface(
+                modifier =
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 16.dp, top = 72.dp)
+                        .size(40.dp),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.6f),
+                onClick = { DlnaCastManager.setBubbleVisible(true) },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Cast,
+                        contentDescription = stringResource(R.string.dlna_cast_show_bubble),
+                        tint = Color.White,
+                    )
+                }
+            }
+        }
+        return
+    }
 
     // Phone-audio mute is applied by DlnaCastManager (works with the overlay bubble too).
 
