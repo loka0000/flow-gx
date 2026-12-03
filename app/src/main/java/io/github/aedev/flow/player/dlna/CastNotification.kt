@@ -123,7 +123,7 @@ internal object CastNotification {
                     context.getString(
                         if (DlnaCastManager.bubbleVisible.value) R.string.dlna_cast_hide_bubble else R.string.dlna_cast_show_bubble,
                     ),
-                    action(ACTION_TOGGLE_BUBBLE),
+                    CastBubbleService.togglePendingIntent(context),
                 ).addAction(0, context.getString(R.string.dlna_cast_stop), action(ACTION_STOP))
         // Without the draw-over-apps grant the floating remote can only live inside the player.
         if (!CastBubbleService.isAvailable(context)) {

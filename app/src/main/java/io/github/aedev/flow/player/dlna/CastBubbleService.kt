@@ -51,6 +51,15 @@ internal class CastBubbleService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        if (intent?.action == ACTION_TOGGLE) {
+            // From the shade's show/hide button: flips the toggle; syncBubbleService() restarts or
+            // stops this service to match, and stopping the toggle off ends right after.
+            DlnaCastManager.setBubbleVisible(!DlnaCastManager.bubbleVisible.value)
+            if (!DlnaCastManager.bubbleVisible.value) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
         startForegroundWithNotice()
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
@@ -158,7 +167,6 @@ internal class CastBubbleService : Service() {
             scope.launch {
                 while (true) {
                     updatePanelText()
-                    syncBlackCover()
                     delay(2_000)
                 }
             }
@@ -171,33 +179,6 @@ internal class CastBubbleService : Service() {
         }
 
     private var panelTimes: TextView? = null
-    private var blackCover: View? = null
-
-    /** Picture-off while the overlay bubble is up: a black, touch-through cover over everything. */
-    private fun syncBlackCover() {
-        val wm = windowManager ?: return
-        val want = DlnaCastManager.phonePictureOff.value
-        if (want && blackCover == null) {
-            val cover =
-                View(this).apply {
-                    setBackgroundColor(Color.BLACK)
-                }
-            val params =
-                WindowManager
-                    .LayoutParams(
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                        PixelFormat.OPAQUE,
-                    ).apply { gravity = Gravity.TOP or Gravity.START }
-            wm.addView(cover, params)
-            blackCover = cover
-        } else if (!want) {
-            blackCover?.let { runCatching { wm.removeView(it) } }
-            blackCover = null
-        }
-    }
 
     private fun togglePanel() {
         val wm = windowManager ?: return
@@ -298,17 +279,25 @@ internal class CastBubbleService : Service() {
         val wm = windowManager
         bubble?.let { runCatching { wm?.removeView(it) } }
         panel?.let { runCatching { wm?.removeView(it) } }
-        blackCover?.let { runCatching { wm?.removeView(it) } }
         bubble = null
         panel = null
         panelTimes = null
-        blackCover = null
         super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL_ID = "cast_bubble"
         private const val NOTIFICATION_ID = 4211
+        const val ACTION_TOGGLE = "io.github.aedev.flow.cast.OVERLAY_TOGGLE"
+
+        /** The shade's show/hide button: a foreground-service intent is allowed from the background. */
+        fun togglePendingIntent(context: Context): PendingIntent =
+            PendingIntent.getForegroundService(
+                context,
+                9,
+                Intent(context, CastBubbleService::class.java).setAction(ACTION_TOGGLE),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
         fun start(context: Context) {
             runCatching {
