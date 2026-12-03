@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- gx6: custom controls card for casting. The HONOR (MagicOS) media template drops
-     notification actions and session rewind/ff in its collapsed view, so the seek, circle
-     and stop buttons live in this RemoteViews card which renders the same on every shade.
-     One compact row: collapsed custom views are height-capped, so nothing taller survives. -->
+<!-- gx7: custom controls card, collapsed. One row of buttons only: collapsed custom views are
+     height-capped, so anything taller risks the buttons being cut off. The position line and
+     the same buttons live in cast_controls_notification_big.xml for the expanded view. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

@@ -70,6 +70,9 @@ internal object CastNotification {
                     .onFailure { Log.w(TAG, "media session failed: ${it.message}") }
                 while (true) {
                     runCatching { post() }.onFailure { Log.w(TAG, "post failed: ${it.message}") }
+                    // gx7: the controls card carries the position line, so it is reposted with
+                    // the same 2 s tick as the media card.
+                    runCatching { postControls() }.onFailure { Log.w(TAG, "controls post failed: ${it.message}") }
                     delay(2_000)
                 }
             }
@@ -179,26 +182,38 @@ internal object CastNotification {
      */
     private fun postControls() {
         val context = appContext ?: return
-        val views =
-            android.widget.RemoteViews(context.packageName, R.layout.cast_controls_notification).apply {
-                action(ACTION_SEEK_BACK)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_back, it) }
-                action(ACTION_SEEK_FORWARD)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_forward, it) }
-                action(ACTION_STOP)?.let { setOnClickPendingIntent(R.id.cast_btn_stop, it) }
-                setTextViewText(R.id.cast_btn_stop, context.getString(R.string.dlna_cast_stop))
-                setTextViewText(
-                    R.id.cast_btn_circle,
-                    context.getString(
-                        if (DlnaCastManager.bubbleVisible.value) {
-                            R.string.dlna_cast_hide_remote_short
-                        } else {
-                            R.string.dlna_cast_show_remote_short
-                        },
-                    ),
-                )
-                setOnClickPendingIntent(R.id.cast_btn_circle, CastBubbleService.togglePendingIntent(context))
-            }
-        customCard(context, views, CONTROLS_NOTIFICATION_ID, "controls")
+        val positionSeconds = DlnaCastManager.castPosition.value / 1000
+        val durationSeconds = DlnaCastManager.castDuration.value / 1000
+        val positionText = "${formatTime(positionSeconds)} / ${formatTime(durationSeconds)}"
+        // Collapsed card: buttons only (the height cap). Expanded card adds the live position line.
+        val views = controlsViews(context, R.layout.cast_controls_notification, null)
+        val bigViews = controlsViews(context, R.layout.cast_controls_notification_big, positionText)
+        customCard(context, views, bigViews, CONTROLS_NOTIFICATION_ID, "controls")
     }
+
+    private fun controlsViews(
+        context: Context,
+        layout: Int,
+        positionText: String?,
+    ): android.widget.RemoteViews =
+        android.widget.RemoteViews(context.packageName, layout).apply {
+            positionText?.let { setTextViewText(R.id.cast_controls_position, it) }
+            action(ACTION_SEEK_BACK)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_back, it) }
+            action(ACTION_SEEK_FORWARD)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_forward, it) }
+            action(ACTION_STOP)?.let { setOnClickPendingIntent(R.id.cast_btn_stop, it) }
+            setTextViewText(R.id.cast_btn_stop, context.getString(R.string.dlna_cast_stop))
+            setTextViewText(
+                R.id.cast_btn_circle,
+                context.getString(
+                    if (DlnaCastManager.bubbleVisible.value) {
+                        R.string.dlna_cast_hide_remote_short
+                    } else {
+                        R.string.dlna_cast_show_remote_short
+                    },
+                ),
+            )
+            setOnClickPendingIntent(R.id.cast_btn_circle, CastBubbleService.togglePendingIntent(context))
+        }
 
     /** gx6: TV volume row (Vol -, level / mute, Vol +) as a custom card; see [postControls]. */
     private fun postVolume() {
@@ -211,12 +226,13 @@ internal object CastNotification {
                 action(ACTION_VOL_MUTE)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_level, it) }
                 setTextViewText(R.id.cast_btn_vol_level, if (volume >= 0) "Vol $volume" else "Vol ?")
             }
-        customCard(context, views, VOLUME_NOTIFICATION_ID, "volume")
+        customCard(context, views, null, VOLUME_NOTIFICATION_ID, "volume")
     }
 
     private fun customCard(
         context: Context,
         views: android.widget.RemoteViews,
+        bigViews: android.widget.RemoteViews?,
         notificationId: Int,
         tag: String,
     ) {
@@ -229,7 +245,7 @@ internal object CastNotification {
                 .Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_logo)
                 .setCustomContentView(views)
-                .setCustomBigContentView(views)
+                .setCustomBigContentView(bigViews ?: views)
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -286,8 +302,8 @@ internal object CastNotification {
                         return
                     }
                     ACTION_TOGGLE_BUBBLE -> DlnaCastManager.toggleBubble()
-                    ACTION_VOL_DOWN -> stepVolume(-5)
-                    ACTION_VOL_UP -> stepVolume(5)
+                    ACTION_VOL_DOWN -> stepVolume(-1)
+                    ACTION_VOL_UP -> stepVolume(1)
                     ACTION_VOL_MUTE -> DlnaCastManager.toggleCastMute()
                     else -> return
                 }

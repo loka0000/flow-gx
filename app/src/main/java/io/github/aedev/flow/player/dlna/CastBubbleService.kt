@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -61,8 +62,10 @@ internal class CastBubbleService : Service() {
             // running while casting: it is what keeps the cast alive in the background.
             DlnaCastManager.setBubbleVisible(!DlnaCastManager.bubbleVisible.value)
         }
+        // Foreground first: a failed overlay attach must never leave the service without a notice.
+        startForegroundWithNotice()
         if (Settings.canDrawOverlays(this) && DlnaCastManager.bubbleVisible.value) {
-            if (bubble == null) showBubble()
+            if (bubble == null) runCatching { showBubble() }.onFailure { Log.w("CastBubbleService", "overlay attach failed: ${it.message}") }
         } else {
             removeOverlayViews()
         }
@@ -211,8 +214,12 @@ internal class CastBubbleService : Service() {
             scope.launch {
                 launch {
                     while (true) {
+                        // gx7: pull the renderer's real position before redrawing the panel, so the
+                        // time line and the bar move even if the background poll has stalled.
+                        runCatching { DlnaCastManager.refreshPositionNow() }
+                        delay(1_200)
                         updatePanel()
-                        delay(2_000)
+                        delay(800)
                     }
                 }
                 launch { DlnaCastManager.castVolume.collect { updatePanel() } }
@@ -356,12 +363,12 @@ internal class CastBubbleService : Service() {
         panelVolume = volume
         val volumeButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         volumeButtons.addView(
-            panelButton("Vol -").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value - 5) } },
+            panelButton("Vol -").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value - 1) } },
             weighted(),
         )
         volumeButtons.addView(panelButton("Mute").apply { setOnClickListener { DlnaCastManager.toggleCastMute() } }, weighted())
         volumeButtons.addView(
-            panelButton("Vol +").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value + 5) } },
+            panelButton("Vol +").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value + 1) } },
             weighted(),
         )
 

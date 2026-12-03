@@ -532,9 +532,40 @@ object DlnaCastManager {
     /** Moves the renderer's position by [deltaSeconds] (negative seeks back), clamped to the stream. */
     fun seekRelative(deltaSeconds: Long) {
         val device = _currentDevice.value ?: return
-        val durationSeconds = (_castDuration.value / 1000).coerceAtLeast(0)
-        val target = ((_castPosition.value / 1000) + deltaSeconds).coerceIn(0, durationSeconds)
-        scope.launch { seekVerified(device, target) }
+        scope.launch {
+            // gx7: compute the target from the renderer's live position, not the cached flow.
+            // The cached position comes from the 1 s poll and can lag or freeze, and clamping
+            // the target to a cached duration collapsed it to 0 whenever the TV reported no
+            // duration - which made ±10 look dead while the absolute seek bar kept working.
+            val live = runCatching { transport.position(device).position }.getOrNull()
+            val base = live ?: (_castPosition.value / 1000)
+            live?.let { _castPosition.value = it * 1000 }
+            val duration = _castDuration.value / 1000
+            val raw = base + deltaSeconds
+            val target = if (duration > 0) raw.coerceIn(0, duration) else raw.coerceAtLeast(0)
+            Log.d(TAG, "seekRelative $deltaSeconds: live=$live base=$base duration=$duration target=$target")
+            seekAbsolute(device, target)
+        }
+    }
+
+    /** Seeks with ABS_TIME directly; Smart_DMR ignores REL_TIME silently, so ±10 does not try it. */
+    private suspend fun seekAbsolute(
+        device: DlnaDevice,
+        targetSeconds: Long,
+    ) {
+        try {
+            transport.seekAbsTime(device, targetSeconds)
+        } catch (e: Exception) {
+            Log.e(TAG, "seek ABS_TIME failed: ${e.message}")
+        }
+        delay(800)
+        runCatching { transport.position(device).position }.getOrNull()?.let { _castPosition.value = it * 1000 }
+    }
+
+    /** One live position/duration read, so the panel and notification never depend on the poll alone. */
+    fun refreshPositionNow() {
+        val device = _currentDevice.value ?: return
+        scope.launch { runCatching { parsePositionInfo(transport.position(device)) } }
     }
 
     /** Seeks the renderer to [positionMs]; used by the remote bar's progress slider. */
