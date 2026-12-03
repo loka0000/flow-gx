@@ -15,7 +15,7 @@ import io.github.aedev.flow.player.EnhancedPlayerManager
 import io.github.aedev.flow.player.PictureInPictureHelper
 import io.github.aedev.flow.player.SleepTimerManager
 import io.github.aedev.flow.player.dlna.DlnaCastManager
-import io.github.aedev.flow.ui.components.videoplayer.controls.CastRemoteBar
+import io.github.aedev.flow.ui.components.videoplayer.controls.CastRemoteBubble
 import io.github.aedev.flow.ui.components.videoplayer.controls.PlayerControlActions
 import io.github.aedev.flow.ui.components.videoplayer.controls.PlayerControlsOverlay
 import io.github.aedev.flow.ui.components.videoplayer.controls.PlayerControlsUiState
@@ -262,7 +262,7 @@ internal fun VideoStageControls(
         isLayerPlaced = expandedSurfacesPlaced,
     )
 
-    CastRemoteBar()
+    CastRemoteBubble()
 
     AutoplayCountdownOverlay()
 }

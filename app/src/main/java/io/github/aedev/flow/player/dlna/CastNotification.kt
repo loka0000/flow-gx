@@ -1,0 +1,176 @@
+package io.github.aedev.flow.player.dlna
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import io.github.aedev.flow.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * The cast controls in the notification shade: play/pause, ±10s, a live progress bar and stop.
+ * Lives only while a video cast is active. Actions arrive as broadcasts to [Receiver].
+ */
+internal object CastNotification {
+    private const val TAG = "CastNotification"
+    private const val CHANNEL_ID = "cast_remote"
+    private const val NOTIFICATION_ID = 4210
+    private const val ACTION_PREFIX = "io.github.aedev.flow.cast."
+    const val ACTION_PLAY_PAUSE = ACTION_PREFIX + "PLAY_PAUSE"
+    const val ACTION_SEEK_BACK = ACTION_PREFIX + "SEEK_BACK"
+    const val ACTION_SEEK_FORWARD = ACTION_PREFIX + "SEEK_FORWARD"
+    const val ACTION_STOP = ACTION_PREFIX + "STOP"
+
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var updateJob: Job? = null
+    private var appContext: Context? = null
+    private var title: String = ""
+    private var receiverRegistered = false
+
+    fun show(
+        context: Context,
+        videoTitle: String,
+    ) {
+        appContext = context.applicationContext
+        title = videoTitle
+        ensureChannel()
+        ensureReceiver()
+        updateJob?.cancel()
+        updateJob =
+            scope.launch {
+                while (true) {
+                    post()
+                    delay(2_000)
+                }
+            }
+    }
+
+    fun hide() {
+        updateJob?.cancel()
+        updateJob = null
+        appContext?.let { context ->
+            runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
+            if (receiverRegistered) {
+                runCatching { context.unregisterReceiver(receiver) }
+                receiverRegistered = false
+            }
+        }
+        appContext = null
+    }
+
+    private fun post() {
+        val context = appContext ?: return
+        val playing = DlnaCastManager.castPlaying.value
+        val positionSeconds = DlnaCastManager.castPosition.value / 1000
+        val durationSeconds = DlnaCastManager.castDuration.value / 1000
+        val stateText = if (playing) R.string.dlna_cast_playing else R.string.dlna_cast_paused
+        val text =
+            if (durationSeconds > 0) {
+                "${context.getString(stateText)} · ${formatTime(positionSeconds)} / ${formatTime(durationSeconds)}"
+            } else {
+                context.getString(stateText)
+            }
+        val builder =
+            NotificationCompat
+                .Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_logo)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .addAction(android.R.drawable.ic_media_rew, context.getString(R.string.dlna_cast_seek_back), action(ACTION_SEEK_BACK))
+                .addAction(
+                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    context.getString(if (playing) R.string.dlna_cast_pause else R.string.dlna_cast_play),
+                    action(ACTION_PLAY_PAUSE),
+                ).addAction(android.R.drawable.ic_media_ff, context.getString(R.string.dlna_cast_seek_forward), action(ACTION_SEEK_FORWARD))
+                .addAction(0, context.getString(R.string.dlna_cast_stop), action(ACTION_STOP))
+        if (durationSeconds > 0) {
+            val percent = (positionSeconds * 100 / durationSeconds).toInt().coerceIn(0, 100)
+            builder.setProgress(100, percent, false)
+        }
+        runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build()) }
+            .onFailure { Log.w(TAG, "notify failed: ${it.message}") }
+    }
+
+    private fun action(name: String): PendingIntent? {
+        val context = appContext ?: return null
+        val intent = Intent(name).setPackage(context.packageName)
+        return PendingIntent.getBroadcast(
+            context,
+            name.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun ensureChannel() {
+        val context = appContext ?: return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, context.getString(R.string.dlna_cast_channel_name), NotificationManager.IMPORTANCE_LOW),
+            )
+        }
+    }
+
+    private val receiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                when (intent.action) {
+                    ACTION_PLAY_PAUSE -> DlnaCastManager.toggleCastPlayback()
+                    ACTION_SEEK_BACK -> DlnaCastManager.seekRelative(-10)
+                    ACTION_SEEK_FORWARD -> DlnaCastManager.seekRelative(10)
+                    ACTION_STOP -> DlnaCastManager.disconnect()
+                    else -> return
+                }
+                post()
+            }
+        }
+
+    private fun ensureReceiver() {
+        val context = appContext ?: return
+        if (receiverRegistered) return
+        val filter =
+            IntentFilter().apply {
+                addAction(ACTION_PLAY_PAUSE)
+                addAction(ACTION_SEEK_BACK)
+                addAction(ACTION_SEEK_FORWARD)
+                addAction(ACTION_STOP)
+            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(receiver, filter)
+        }
+        receiverRegistered = true
+    }
+
+    private fun formatTime(totalSeconds: Long): String {
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}

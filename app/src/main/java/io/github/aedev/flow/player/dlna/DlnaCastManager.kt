@@ -78,6 +78,14 @@ object DlnaCastManager {
     /** What the remote bar shows: the renderer's play/pause state as this app last set it. */
     val castPlaying: StateFlow<Boolean> = _castPlaying.asStateFlow()
 
+    private val _tvOnly = MutableStateFlow(true)
+    /** TV-only mode: the phone stays silent and paused while the TV plays. On by default. */
+    val tvOnly: StateFlow<Boolean> = _tvOnly.asStateFlow()
+
+    fun setTvOnly(on: Boolean) {
+        _tvOnly.value = on
+    }
+
     private val _castVolume = MutableStateFlow(-1)
     /** The renderer's volume (0-100), or -1 while unknown / on renderers without volume control. */
     val castVolume: StateFlow<Int> = _castVolume.asStateFlow()
@@ -98,7 +106,10 @@ object DlnaCastManager {
     // ── Discovery ──────────────────────────────────────────────────────────────
 
     /** Searches the network with [SsdpDiscovery] and lists each renderer once it is resolved. */
+    private var appContext: Context? = null
+
     fun startDiscovery(context: Context) {
+        appContext = context.applicationContext
         discoveryJob?.cancel()
         _devices.value = emptyList()
 
@@ -218,6 +229,7 @@ object DlnaCastManager {
         val ladder = (modes - failedCastModes[deviceKey].orEmpty()).ifEmpty { modes }
         if (ladder.isEmpty()) return false
 
+        _castDuration.value = durationSeconds * 1000
         castJob?.cancel()
         _castsSong.value = false
         castJob =
@@ -276,6 +288,7 @@ object DlnaCastManager {
                 _currentDevice.value = null
                 _castPlaying.value = false
                 _castVolume.value = -1
+                CastNotification.hide()
                 onAllFailed()
             }
         return true
@@ -335,6 +348,7 @@ object DlnaCastManager {
         _castPlaying.value = true
         if (pollPosition) refreshCastVolume()
         if (pollPosition) startPositionPolling(device)
+        if (pollPosition) appContext?.let { CastNotification.show(it, item.title) }
     }
 
     private suspend fun awaitPlaying(
@@ -374,6 +388,8 @@ object DlnaCastManager {
                 _castVolume.value = -1
                 _castPosition.value = 0
                 _castDuration.value = 0
+                _tvOnly.value = true
+                CastNotification.hide()
             }
         }
     }
@@ -493,7 +509,8 @@ object DlnaCastManager {
     }
 
     private fun parsePositionInfo(info: CastPosition) {
-        info.position?.let { _castPosition.value = it }
-        info.duration?.let { _castDuration.value = it }
+        // CastPosition is in seconds; the flows and the remote UI work in milliseconds.
+        info.position?.let { _castPosition.value = it * 1000 }
+        info.duration?.let { if (it > 0) _castDuration.value = it * 1000 }
     }
 }

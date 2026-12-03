@@ -3097,6 +3097,13 @@
     <string name="dlna_cast_seek_forward">Forward 10 seconds</string>
     <string name="dlna_cast_play">Play on TV</string>
     <string name="dlna_cast_pause">Pause on TV</string>
+    <string name="dlna_cast_stop">Stop casting</string>
+    <string name="dlna_cast_playing">Playing on TV</string>
+    <string name="dlna_cast_paused">Paused on TV</string>
+    <string name="dlna_cast_channel_name">TV casting</string>
+    <string name="dlna_cast_remote_open">Open TV remote</string>
+    <string name="dlna_cast_remote_close">Close TV remote</string>
+    <string name="dlna_cast_tv_only">TV only: phone stays silent and paused</string>
     <string name="dlna_cast_volume">TV volume</string>
     <string name="dlna_cast_failed">The TV could not play this video. Playing on the phone again.</string>
     <string name="dlna_cast_no_stream">This video can\'t be cast</string>
