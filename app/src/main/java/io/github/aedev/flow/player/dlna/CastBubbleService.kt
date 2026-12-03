@@ -109,7 +109,7 @@ internal class CastBubbleService : Service() {
     private fun circleBackground(): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0xB8000000)
+            setColor(0xB8000000.toInt())
         }
 
     private fun showBubble() {
@@ -242,7 +242,7 @@ internal class CastBubbleService : Service() {
                 background =
                     GradientDrawable().apply {
                         cornerRadius = 16 * resources.displayMetrics.density
-                        setColor(0xD9000000)
+                        setColor(0xD9000000.toInt())
                     }
                 addView(times)
                 addView(controls)
