@@ -5886,4 +5886,15 @@
     <string name="dlna_cast_enable_overlay">السماح بالريموت العائم</string>
     <string name="dlna_cast_volume">صوت التلفاز</string>
     <string name="dlna_cast_failed">تعذّر على التلفاز تشغيل هذا الفيديو. سيتم التشغيل على الهاتف من جديد.</string>
+    <string name="dlna_cast_section_seek">التقديم</string>
+    <string name="dlna_cast_section_volume">الصوت</string>
+    <string name="dlna_cast_section_session">الجلسة</string>
+    <string name="dlna_cast_section_phone">الهاتف</string>
+    <string name="dlna_cast_section_circle">الدائرة</string>
+    <string name="dlna_cast_phone_sound">صوت الهاتف</string>
+    <string name="dlna_cast_circle_size">حجم الدائرة: %1$d</string>
+    <string name="dlna_cast_circle_opacity">شفافية الدائرة: %1$d%%</string>
+    <string name="dlna_cast_phone_silent_short">الهاتف صامت</string>
+    <string name="dlna_cast_phone_sound_short">صوت الهاتف</string>
+    <string name="dlna_cast_phone_picture_off_short">إطفاء الشاشة</string>
 </resources>

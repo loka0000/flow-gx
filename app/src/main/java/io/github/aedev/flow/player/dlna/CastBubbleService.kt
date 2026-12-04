@@ -278,7 +278,8 @@ internal class CastBubbleService : Service() {
             text = title
             setTextColor(0x99FFFFFF.toInt())
             textSize = 10f
-            letterSpacing = 0.14f
+            // Arabic section titles read badly with letter spacing.
+            letterSpacing = 0f
             setPadding(dp(2), dp(8), 0, dp(4))
         }
 
@@ -385,14 +386,14 @@ internal class CastBubbleService : Service() {
                 glassPill("+10s").apply { setOnClickListener { DlnaCastManager.seekRelative(10) } },
             )
 
-        val volumeLevel = glassPill("Vol ?")
+        val volumeLevel = glassPill(getString(R.string.dlna_cast_volume_unknown))
         panelVolumeLabel = volumeLevel
         volumeLevel.setOnClickListener { DlnaCastManager.toggleCastMute() }
         val volume =
             seekBar(
                 max = 100,
                 onStart = { scrubbingVolume = true },
-                onChange = { p -> volumeLevel.text = "Vol $p" },
+                onChange = { p -> volumeLevel.text = getString(R.string.dlna_cast_volume_level, p) },
                 onCommit = { p ->
                     DlnaCastManager.setCastVolume(p)
                     scrubbingVolume = false
@@ -408,38 +409,46 @@ internal class CastBubbleService : Service() {
 
         val sessionRow =
             panelRow(
-                glassPill("Stop video").apply { setOnClickListener { DlnaCastManager.stopPlayback() } },
-                glassPill("Disconnect", 0xFFFF8A80.toInt()).apply { setOnClickListener { DlnaCastManager.disconnect() } },
+                glassPill(getString(R.string.dlna_cast_stop_video)).apply { setOnClickListener { DlnaCastManager.stopPlayback() } },
+                glassPill(getString(R.string.dlna_cast_disconnect), 0xFFFF8A80.toInt()).apply { setOnClickListener { DlnaCastManager.disconnect() } },
             )
 
-        val phoneButton = glassPill(if (DlnaCastManager.phoneMuted.value) "Phone silent" else "Phone sound")
+        val phoneButton =
+            glassPill(
+                getString(
+                    if (DlnaCastManager.phoneMuted.value) R.string.dlna_cast_phone_silent_short else R.string.dlna_cast_phone_sound_short,
+                ),
+            )
         phoneButton.setOnClickListener {
             DlnaCastManager.setPhoneMuted(!DlnaCastManager.phoneMuted.value)
-            phoneButton.text = if (DlnaCastManager.phoneMuted.value) "Phone silent" else "Phone sound"
+            phoneButton.text =
+                getString(
+                    if (DlnaCastManager.phoneMuted.value) R.string.dlna_cast_phone_silent_short else R.string.dlna_cast_phone_sound_short,
+                )
         }
         val phoneRow =
             panelRow(
                 phoneButton,
-                glassPill("Picture off").apply { setOnClickListener { DlnaCastManager.setPhonePictureOff(!DlnaCastManager.phonePictureOff.value) } },
+                glassPill(getString(R.string.dlna_cast_phone_picture_off_short)).apply { setOnClickListener { DlnaCastManager.setPhonePictureOff(!DlnaCastManager.phonePictureOff.value) } },
             )
 
-        val sizeLabel = panelCaption("Circle size: ${CastBubblePrefs.sizeDp.value}")
+        val sizeLabel = panelCaption(getString(R.string.dlna_cast_circle_size, CastBubblePrefs.sizeDp.value))
         val sizeBar =
             seekBar(
                 max = CastBubblePrefs.SIZE_MAX - CastBubblePrefs.SIZE_MIN,
                 onChange = { p ->
                     CastBubblePrefs.setSizeDp(p + CastBubblePrefs.SIZE_MIN)
-                    sizeLabel.text = "Circle size: ${p + CastBubblePrefs.SIZE_MIN}"
+                    sizeLabel.text = getString(R.string.dlna_cast_circle_size, p + CastBubblePrefs.SIZE_MIN)
                 },
                 onCommit = {},
             ).apply { progress = CastBubblePrefs.sizeDp.value - CastBubblePrefs.SIZE_MIN }
-        val alphaLabel = panelCaption("Circle opacity: ${CastBubblePrefs.alphaPct.value}%")
+        val alphaLabel = panelCaption(getString(R.string.dlna_cast_circle_opacity, CastBubblePrefs.alphaPct.value))
         val alphaBar =
             seekBar(
                 max = CastBubblePrefs.ALPHA_MAX - CastBubblePrefs.ALPHA_MIN,
                 onChange = { p ->
                     CastBubblePrefs.setAlphaPct(p + CastBubblePrefs.ALPHA_MIN)
-                    alphaLabel.text = "Circle opacity: ${p + CastBubblePrefs.ALPHA_MIN}%"
+                    alphaLabel.text = getString(R.string.dlna_cast_circle_opacity, p + CastBubblePrefs.ALPHA_MIN)
                 },
                 onCommit = {},
             ).apply { progress = CastBubblePrefs.alphaPct.value - CastBubblePrefs.ALPHA_MIN }
@@ -449,22 +458,22 @@ internal class CastBubbleService : Service() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(8), dp(14), dp(12))
                 background = ContextCompat.getDrawable(this@CastBubbleService, R.drawable.bg_cast_panel_glass)
-                addView(panelSection("SEEK"))
+                addView(panelSection(getString(R.string.dlna_cast_section_seek)))
                 addView(times)
                 addView(position)
                 addView(seekRow)
                 addView(panelDivider())
-                addView(panelSection("VOLUME"))
+                addView(panelSection(getString(R.string.dlna_cast_section_volume)))
                 addView(volumeRow)
                 addView(volume)
                 addView(panelDivider())
-                addView(panelSection("SESSION"))
+                addView(panelSection(getString(R.string.dlna_cast_section_session)))
                 addView(sessionRow)
                 addView(panelDivider())
-                addView(panelSection("PHONE"))
+                addView(panelSection(getString(R.string.dlna_cast_section_phone)))
                 addView(phoneRow)
                 addView(panelDivider())
-                addView(panelSection("CIRCLE"))
+                addView(panelSection(getString(R.string.dlna_cast_section_circle)))
                 addView(sizeLabel)
                 addView(sizeBar)
                 addView(alphaLabel)
@@ -551,9 +560,9 @@ internal class CastBubbleService : Service() {
         if (panelVolume?.isPressed != true) {
             panelVolumeLabel?.text =
                 when {
-                    volume < 0 -> "Vol ?"
-                    volume == 0 -> "Muted"
-                    else -> "Vol $volume"
+                    volume < 0 -> getString(R.string.dlna_cast_volume_unknown)
+                    volume == 0 -> getString(R.string.dlna_cast_muted)
+                    else -> getString(R.string.dlna_cast_volume_level, volume)
                 }
             if (volume >= 0) panelVolume?.progress = volume
         }

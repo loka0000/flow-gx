@@ -3142,6 +3142,18 @@
     <string name="dlna_cast_volume">TV volume</string>
     <string name="dlna_cast_failed">The TV could not play this video. Playing on the phone again.</string>
     <string name="dlna_cast_no_stream">This video can\'t be cast</string>
+    <!-- gx9: floating remote labels -->
+    <string name="dlna_cast_section_seek">Seek</string>
+    <string name="dlna_cast_section_volume">Volume</string>
+    <string name="dlna_cast_section_session">Session</string>
+    <string name="dlna_cast_section_phone">Phone</string>
+    <string name="dlna_cast_section_circle">Circle</string>
+    <string name="dlna_cast_phone_sound">Phone sound</string>
+    <string name="dlna_cast_circle_size">Circle size: %1$d</string>
+    <string name="dlna_cast_circle_opacity">Circle opacity: %1$d%%</string>
+    <string name="dlna_cast_phone_silent_short">Phone silent</string>
+    <string name="dlna_cast_phone_sound_short">Phone sound</string>
+    <string name="dlna_cast_phone_picture_off_short">Picture off</string>
     <string name="dlna_stop_casting">Stop Casting</string>
     <string name="cast_to_tv_desc">Play the queue on a TV or speaker</string>
     <string name="cast_song_unavailable">Can\'t cast %1$s, skipped</string>
