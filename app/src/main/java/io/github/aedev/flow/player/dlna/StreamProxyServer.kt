@@ -321,7 +321,7 @@ class StreamProxyServer private constructor() {
             }
 
             Log.d(TAG, "Request: $requestLine")
-            CastLog.i("DlnaProxy", "$requestLine range=${headers["range"]}")
+            CastLog.i("DlnaProxy", "$requestLine headers=${headers.filterKeys { it == "range" || it.contains("dlna") || it.contains("timeseek") || it == "user-agent" }}")
 
             val parts = requestLine.split(" ")
             if (parts.size < 2) {
@@ -440,7 +440,7 @@ class StreamProxyServer private constructor() {
                 append("Access-Control-Allow-Origin: *\r\n")
                 append("Connection: close\r\n")
                 append("transferMode.dlna.org: Interactive\r\n")
-                append("contentFeatures.dlna.org: DLNA.ORG_OP=11;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
+                append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
                 append("\r\n")
             }
         output.write(headers.toByteArray())
@@ -449,93 +449,149 @@ class StreamProxyServer private constructor() {
 
     /**
      * Handles GET requests with optional Range support.
-     * Fetches the content from YouTube and streams it to the DLNA renderer.
+     *
+     * gx8: the renderer's byte range is normalised before it goes upstream. A seek makes the TV
+     * ask for "bytes=N-" (or a suffix range) against a stream whose total size must be known;
+     * we now always answer 206 with a Content-Range built from the real total and a
+     * Content-Length that matches the bytes we send, and we cope with an upstream that ignores
+     * the range (it answers 200 from byte 0) by skipping to the offset ourselves.
      */
     private fun handleGet(
         output: OutputStream,
         entry: StreamEntry,
         rangeHeader: String?,
     ) {
+        var response: okhttp3.Response? = null
         try {
+            val total = entry.contentLength
+            var start = 0L
+            var end = -1L
+            var ranged = false
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
+                val dash = spec.indexOf('-')
+                if (dash >= 0) {
+                    val first = spec.substring(0, dash).trim()
+                    val last = spec.substring(dash + 1).trim()
+                    if (first.isEmpty()) {
+                        val suffix = last.toLongOrNull()
+                        if (suffix != null && total > 0) {
+                            start = (total - suffix).coerceAtLeast(0)
+                            end = total - 1
+                            ranged = true
+                        }
+                    } else {
+                        val f = first.toLongOrNull()
+                        if (f != null) {
+                            start = f
+                            end = last.toLongOrNull() ?: -1L
+                            ranged = true
+                        }
+                    }
+                }
+            }
+            if (ranged && total > 0) {
+                if (start >= total) {
+                    CastLog.w("DlnaProxy", "416 for $rangeHeader total=$total")
+                    val msg = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    output.write(msg.toByteArray())
+                    output.flush()
+                    return
+                }
+                if (end < 0 || end >= total) end = total - 1
+            }
+
             val requestBuilder = Request.Builder().url(entry.realUrl)
             entry.headers.forEach { (name, value) -> requestBuilder.header(name, value) }
-
-            if (rangeHeader != null) {
-                requestBuilder.addHeader("Range", rangeHeader)
+            if (ranged) {
+                requestBuilder.header("Range", if (end >= 0) "bytes=$start-$end" else "bytes=$start-")
             }
 
-            val response = http.newCall(requestBuilder.build()).execute()
+            response = http.newCall(requestBuilder.build()).execute()
+            val upstream: okhttp3.Response = response!!
 
-            if (!response.isSuccessful && response.code != 206) {
-                Log.e(TAG, "YouTube returned ${response.code} for ${entry.realUrl.take(80)}")
-                sendError(output, response.code, "Upstream Error")
-                response.close()
+            if (!upstream.isSuccessful && upstream.code != 206) {
+                CastLog.w("DlnaProxy", "upstream ${upstream.code} for range=$rangeHeader")
+                sendError(output, upstream.code, "Upstream Error")
                 return
             }
-
-            CastLog.i("DlnaProxy", "upstream ${response.code} range=${rangeHeader} content-range=${response.header("Content-Range")} length=${response.header("Content-Length")}")
             val body =
-                response.body ?: run {
+                upstream.body ?: run {
                     sendError(output, 502, "No Body")
-                    response.close()
                     return
                 }
 
+            // The real total: from the probe, else from the upstream Content-Range.
+            val upstreamTotal =
+                upstream.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+                    ?: if (upstream.code == 200) upstream.header("Content-Length")?.toLongOrNull() else null
+            val size = if (total > 0) total else (upstreamTotal ?: -1L)
+
+            val inputStream = body.byteStream()
+            if (ranged && upstream.code == 200 && start > 0) {
+                // Upstream ignored the range: skip to the offset.
+                var toSkip = start
+                while (toSkip > 0) {
+                    val n = inputStream.skip(toSkip)
+                    if (n <= 0) {
+                        if (inputStream.read() < 0) break
+                        toSkip--
+                    } else {
+                        toSkip -= n
+                    }
+                }
+            }
+
+            if (ranged && end < 0 && size > 0) end = size - 1
+            val sendLength = if (ranged && end >= 0) end - start + 1 else if (!ranged && size > 0) size else -1L
+
             val responseHeaders =
                 buildString {
-                    if (response.code == 206) {
+                    if (ranged && size > 0 && end >= 0) {
                         append("HTTP/1.1 206 Partial Content\r\n")
-                        response.header("Content-Range")?.let {
-                            append("Content-Range: $it\r\n")
-                        }
+                        append("Content-Range: bytes $start-$end/$size\r\n")
                     } else {
                         append("HTTP/1.1 200 OK\r\n")
                     }
-
-                    val contentType = response.header("Content-Type") ?: entry.contentType
-                    append("Content-Type: $contentType\r\n")
-
-                    val contentLength = response.header("Content-Length")
-                    if (contentLength != null) {
-                        append("Content-Length: $contentLength\r\n")
-                    }
-
+                    append("Content-Type: ${upstream.header("Content-Type") ?: entry.contentType}\r\n")
+                    if (sendLength >= 0) append("Content-Length: $sendLength\r\n")
                     append("Accept-Ranges: bytes\r\n")
                     append("Access-Control-Allow-Origin: *\r\n")
                     append("Connection: close\r\n")
                     append("transferMode.dlna.org: Interactive\r\n")
-                    append("contentFeatures.dlna.org: DLNA.ORG_OP=11;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
+                    append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
                     append("\r\n")
                 }
-
+            CastLog.i(
+                "DlnaProxy",
+                "answer range=$rangeHeader -> upstream ${upstream.code}, send start=$start end=$end size=$size length=$sendLength",
+            )
             output.write(responseHeaders.toByteArray())
             output.flush()
 
             val buffer = ByteArray(BUFFER_SIZE)
-            val inputStream = body.byteStream()
             var bytesWritten = 0L
-
-            while (true) {
-                val read = inputStream.read(buffer)
+            var remaining = sendLength
+            while (remaining != 0L) {
+                val want = if (remaining > 0) minOf(buffer.size.toLong(), remaining).toInt() else buffer.size
+                val read = inputStream.read(buffer, 0, want)
                 if (read == -1) break
                 try {
                     output.write(buffer, 0, read)
-                    bytesWritten += read
-                } catch (e: SocketException) {
-                    Log.d(TAG, "Client disconnected after ${bytesWritten / 1024}KB")
-                    break
+                } catch (e: java.io.IOException) {
+                    CastLog.i("DlnaProxy", "renderer closed after ${bytesWritten / 1024}KB (range=$rangeHeader)")
+                    return
                 }
+                bytesWritten += read
+                if (remaining > 0) remaining -= read
             }
-
             output.flush()
-            response.close()
-            Log.d(TAG, "Streamed ${bytesWritten / 1024}KB to renderer")
+            CastLog.i("DlnaProxy", "finished ${bytesWritten / 1024}KB (range=$rangeHeader)")
         } catch (e: Exception) {
-            Log.e(TAG, "GET handler error: ${e.message}")
-            try {
-                sendError(output, 502, "Proxy Error")
-            } catch (_: Exception) {
-            }
+            CastLog.w("DlnaProxy", "GET error: ${e.message} (range=$rangeHeader)")
+            sendError(output, 502, "Proxy Error")
+        } finally {
+            runCatching { response?.close() }
         }
     }
 
@@ -567,8 +623,21 @@ class StreamProxyServer private constructor() {
                     .head()
                     .build()
             val response = http.newCall(request).execute()
-            val length = response.header("Content-Length")?.toLongOrNull() ?: -1
+            var length = if (response.isSuccessful) response.header("Content-Length")?.toLongOrNull() ?: -1 else -1
             response.close()
+            if (length <= 0) {
+                val probe =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .apply { headers.forEach { (name, value) -> header(name, value) } }
+                        .header("Range", "bytes=0-1")
+                        .build()
+                http.newCall(probe).execute().use { r ->
+                    length = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1
+                }
+            }
+            CastLog.i("DlnaProxy", "probed total length=$length")
             length
         } catch (e: Exception) {
             Log.d(TAG, "Content length probe failed: ${e.message}")
