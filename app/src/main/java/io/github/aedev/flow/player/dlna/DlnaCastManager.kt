@@ -2,6 +2,7 @@ package io.github.aedev.flow.player.dlna
 
 import android.content.Context
 import android.util.Log
+import io.github.aedev.flow.data.local.ViewHistory
 import io.github.aedev.flow.player.stream.VideoCodecUtils
 import io.github.aedev.flow.player.stream.model.AudioStream
 import io.github.aedev.flow.player.stream.model.VideoStream
@@ -38,6 +39,20 @@ import java.util.concurrent.TimeUnit
  * Compose can collect them directly.
  */
 object DlnaCastManager {
+    /**
+     * gx8: the video a cast is playing. Its TV position is written back as the video's watch
+     * progress when the cast ends, so the app resumes where the TV stopped.
+     */
+    data class CastMediaInfo(
+        val videoId: String,
+        val title: String,
+        val thumbnailUrl: String = "",
+        val channelName: String = "",
+        val channelId: String = "",
+        val isMusic: Boolean = false,
+        val isShort: Boolean = false,
+    )
+
     private const val TAG = "DlnaCastManager"
     private const val STOP_TIMEOUT_MS = 5_000L
     private const val SEGMENTED_START_TIMEOUT_MS = 10_000L
@@ -68,6 +83,8 @@ object DlnaCastManager {
     internal val transport = DlnaTransport(http)
 
     private val proxy = StreamProxyServer.getInstance()
+
+    private var castMedia: CastMediaInfo? = null
 
     private val _castPosition = MutableStateFlow(0L)
     val castPosition: StateFlow<Long> = _castPosition.asStateFlow()
@@ -253,6 +270,7 @@ object DlnaCastManager {
         audioStreams: List<AudioStream>,
         muxedStreams: List<VideoStream>,
         durationSeconds: Long,
+        media: CastMediaInfo? = null,
         onAllFailed: () -> Unit = {},
     ): Boolean {
         // Renderers fail playlists that mix codecs, so each playlist carries a single variant.
@@ -316,6 +334,7 @@ object DlnaCastManager {
         if (ladder.isEmpty()) return false
 
         _castDuration.value = durationSeconds * 1000
+        castMedia = media
         resetRemoteOptions()
         castJob?.cancel()
         _castsSong.value = false
@@ -372,6 +391,7 @@ object DlnaCastManager {
                 }
                 positionPollingJob?.cancel()
                 runCatching { transport.stop(device) }
+                castMedia = null
                 _currentDevice.value = null
                 _castPlaying.value = false
                 _castVolume.value = -1
@@ -398,6 +418,8 @@ object DlnaCastManager {
     ) {
         castJob?.cancel()
         positionPollingJob?.cancel()
+        // A song cast has no video row to save progress into.
+        castMedia = null
         _castsSong.value = true
         withContext(Dispatchers.IO) { startCast(device, item, url, contentType, pollPosition = false) }
     }
@@ -467,10 +489,36 @@ object DlnaCastManager {
             playing
         } ?: false
 
+    /**
+     * gx8: stops the video on the TV but keeps the cast session alive, so the remote and the
+     * notice stay up and Disconnect remains a separate, deliberate tap. The position reached is
+     * saved first, exactly like a normal cast end.
+     */
+    fun stopPlayback() {
+        val device = _currentDevice.value ?: return
+        val media = castMedia
+        scope.launch {
+            runCatching { saveCastProgress(device, media) }
+            try {
+                transport.stop(device)
+            } catch (e: Exception) {
+                Log.e(TAG, "stopPlayback failed: ${e.message}")
+            }
+            _castPlaying.value = false
+            _castPosition.value = 0
+        }
+    }
+
     fun stop() {
         castJob?.cancel()
         val device = _currentDevice.value ?: return
+        val media = castMedia
+        castMedia = null
         scope.launch {
+            // gx8: write the TV's final position as the video's watch progress before the
+            // transport is stopped (after that the renderer reports 0).
+            val saved = runCatching { saveCastProgress(device, media) }.getOrNull()
+            saved?.let { seekPhonePlayerOnMain(it, media?.videoId) }
             try {
                 transport.stop(device)
             } catch (e: Exception) {
@@ -643,15 +691,81 @@ object DlnaCastManager {
         }
     }
 
+    /**
+     * gx8: the renderer's final position, saved as the video's watch progress. Uses a fresh
+     * GetPositionInfo when the renderer still answers, and the last polled position otherwise
+     * (a dropped connection), so a cast that dies still leaves the right resume point.
+     */
+    private suspend fun saveCastProgress(
+        device: DlnaDevice?,
+        media: CastMediaInfo?,
+    ): Long? {
+        val context = appContext ?: return null
+        val info = media ?: return null
+        val finalSeconds = device?.let { runCatching { transport.position(it).position }.getOrNull() }
+        val positionMs = finalSeconds?.times(1000) ?: _castPosition.value
+        if (positionMs <= 0) return null
+        val durationMs = _castDuration.value.takeIf { it > 0 } ?: (finalSeconds ?: 0) * 1000
+        runCatching {
+            ViewHistory.getInstance(context).savePlaybackPosition(
+                videoId = info.videoId,
+                position = positionMs,
+                duration = durationMs,
+                title = info.title,
+                thumbnailUrl = info.thumbnailUrl,
+                channelName = info.channelName,
+                channelId = info.channelId,
+                isMusic = info.isMusic,
+                isShort = info.isShort,
+            )
+        }.onSuccess {
+            Log.i(TAG, "cast progress saved: ${info.videoId} at ${positionMs / 1000}s")
+        }.onFailure { Log.w(TAG, "saving cast progress failed: ${it.message}") }
+        return positionMs
+    }
+
+    /**
+     * gx8: after the cast ends the phone player is still where the cast began, so it is moved to
+     * where the TV stopped. Otherwise the player's own pause/dispose save would overwrite the
+     * position just written with that older one. Only the video that was cast is touched, and
+     * only while it is not playing.
+     */
+    private fun seekPhonePlayerOnMain(
+        positionMs: Long,
+        videoId: String?,
+    ) {
+        if (videoId == null || positionMs <= 0) return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                val manager = io.github.aedev.flow.player.EnhancedPlayerManager.getInstance()
+                if (manager.playerState.value.currentVideoId != videoId) return@runCatching
+                val player = manager.getPlayer() ?: return@runCatching
+                if (!player.isPlaying) player.seekTo(positionMs)
+            }
+        }
+    }
+
     private fun startPositionPolling(device: DlnaDevice) {
         positionPollingJob?.cancel()
         positionPollingJob =
             scope.launch {
+                var failures = 0
                 while (_currentDevice.value != null) {
                     try {
                         parsePositionInfo(transport.position(device))
+                        failures = 0
                     } catch (e: Exception) {
-                        Log.d(TAG, "Position poll error: ${e.message}")
+                        failures++
+                        Log.d(TAG, "Position poll error ($failures): ${e.message}")
+                        // gx8: a renderer that stops answering has dropped off the network. Eight
+                        // failed polls (each capped by the 8 s transport timeout, so usually a few
+                        // seconds) end the cast and save the last known position.
+                        if (failures >= 8) {
+                            Log.w(TAG, "renderer unreachable, ending the cast and saving progress")
+                            runCatching { saveCastProgress(null, castMedia) }
+                            disconnect()
+                            return@launch
+                        }
                     }
                     delay(1000)
                 }

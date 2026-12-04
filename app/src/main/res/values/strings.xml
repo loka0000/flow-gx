@@ -3114,6 +3114,13 @@
     <string name="dlna_cast_mute">Mute TV</string>
     <string name="dlna_cast_unmute">Unmute TV</string>
     <string name="dlna_cast_stop">Stop casting</string>
+    <string name="dlna_cast_stop_video">Stop video</string>
+    <string name="dlna_cast_stop_video_short">Stop</string>
+    <string name="dlna_cast_disconnect">Disconnect</string>
+    <string name="dlna_cast_disconnect_short">End</string>
+    <string name="dlna_cast_volume_level">Vol %1$d</string>
+    <string name="dlna_cast_volume_unknown">Vol ?</string>
+    <string name="dlna_cast_muted">Muted</string>
     <string name="dlna_cast_playing">Playing on TV</string>
     <string name="dlna_cast_paused">Paused on TV</string>
     <string name="dlna_cast_channel_name">TV casting</string>

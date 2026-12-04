@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gx8: the glass card behind the cast controls. A translucent dark panel with a hairline
+     border keeps white text readable on a light or a dark shade, and stays quiet: one tone,
+     no gradients competing with the content. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#D91A1D22" />
+    <corners android:radius="18dp" />
+    <stroke
+        android:width="1dp"
+        android:color="#33FFFFFF" />
+</shape>

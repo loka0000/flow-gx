@@ -19,11 +19,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import io.github.aedev.flow.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -241,29 +241,60 @@ internal class CastBubbleService : Service() {
         placePanel()
     }
 
-    private fun panelButton(label: String): Button =
-        Button(this).apply {
+    private fun glassPill(
+        label: String,
+        tint: Int = Color.WHITE,
+    ): TextView =
+        TextView(this).apply {
             text = label
-            textSize = 11f
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(dp(4), 0, dp(4), 0)
+            textSize = 12.5f
+            setTextColor(tint)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = ContextCompat.getDrawable(this@CastBubbleService, R.drawable.bg_cast_glass_button)
+            isClickable = true
+            isFocusable = true
         }
 
-    private fun weighted(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+    private fun panelRow(vararg views: View): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            views.forEachIndexed { index, view ->
+                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                if (index > 0) lp.marginStart = dp(6)
+                addView(view, lp)
+            }
+        }
 
-    private fun label(text: String): TextView =
+    /** A quiet section title: small, letter-spaced, dimmed, so the groups read at a glance. */
+    private fun panelSection(title: String): TextView =
+        TextView(this).apply {
+            text = title
+            setTextColor(0x99FFFFFF.toInt())
+            textSize = 10f
+            letterSpacing = 0.14f
+            setPadding(dp(2), dp(8), 0, dp(4))
+        }
+
+    private fun panelCaption(text: String): TextView =
         TextView(this).apply {
             this.text = text
-            setTextColor(Color.WHITE)
-            textSize = 12f
+            setTextColor(0xCCFFFFFF.toInt())
+            textSize = 11f
+            setPadding(dp(2), dp(6), 0, dp(2))
+        }
+
+    private fun panelDivider(): View =
+        View(this).apply {
+            setBackgroundColor(0x1FFFFFFF)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(8) }
         }
 
     private var panelTimes: TextView? = null
     private var panelPosition: SeekBar? = null
     private var panelVolume: SeekBar? = null
     private var panelVolumeLabel: TextView? = null
-    private var panelPlayButton: Button? = null
     private var scrubbingPosition = false
     private var scrubbingVolume = false
 
@@ -306,6 +337,12 @@ internal class CastBubbleService : Service() {
             )
         }
 
+    /**
+     * gx8: the floating remote, redesigned as one glass card divided into sections: Seek (where he
+     * is, the bar, -10s and +10s), Volume (minus, the level as the indicator, plus), Session
+     * (Stop video and Disconnect kept apart), the phone switches, and the circle's own size and
+     * opacity. Every control sits inside its group, so nothing has to be hunted for.
+     */
     private fun togglePanel() {
         val wm = windowManager ?: return
         if (panel != null) {
@@ -315,7 +352,7 @@ internal class CastBubbleService : Service() {
         val times =
             TextView(this).apply {
                 setTextColor(Color.WHITE)
-                textSize = 13f
+                textSize = 14f
                 gravity = Gravity.CENTER
             }
         panelTimes = times
@@ -330,66 +367,55 @@ internal class CastBubbleService : Service() {
                 },
             )
         panelPosition = position
-
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        controls.addView(panelButton("-10s").apply { setOnClickListener { DlnaCastManager.seekRelative(-10) } }, weighted())
-        val playButton =
-            panelButton(if (DlnaCastManager.castPlaying.value) "⏸" else "▶").apply {
-                setOnClickListener { DlnaCastManager.toggleCastPlayback() }
-            }
+        val playButton = glassPill(if (DlnaCastManager.castPlaying.value) "\u23F8" else "\u25B6")
         panelPlayButton = playButton
-        controls.addView(playButton, weighted())
-        controls.addView(panelButton("+10s").apply { setOnClickListener { DlnaCastManager.seekRelative(10) } }, weighted())
-        controls.addView(
-            panelButton("Stop").apply {
-                setTextColor(0xFFFF6B6B.toInt())
-                setOnClickListener { DlnaCastManager.disconnect() }
-            },
-            weighted(),
-        )
+        playButton.setOnClickListener { DlnaCastManager.toggleCastPlayback() }
+        val seekRow =
+            panelRow(
+                glassPill("-10s").apply { setOnClickListener { DlnaCastManager.seekRelative(-10) } },
+                playButton,
+                glassPill("+10s").apply { setOnClickListener { DlnaCastManager.seekRelative(10) } },
+            )
 
-        val volumeLabel = label("TV volume")
-        panelVolumeLabel = volumeLabel
+        val volumeLevel = glassPill("Vol ?")
+        panelVolumeLabel = volumeLevel
+        volumeLevel.setOnClickListener { DlnaCastManager.toggleCastMute() }
         val volume =
             seekBar(
                 max = 100,
                 onStart = { scrubbingVolume = true },
-                onChange = { p -> volumeLabel.text = "TV volume: $p" },
+                onChange = { p -> volumeLevel.text = "Vol $p" },
                 onCommit = { p ->
                     DlnaCastManager.setCastVolume(p)
                     scrubbingVolume = false
                 },
             )
         panelVolume = volume
-        val volumeButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        volumeButtons.addView(
-            panelButton("Vol -").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value - 1) } },
-            weighted(),
-        )
-        volumeButtons.addView(panelButton("Mute").apply { setOnClickListener { DlnaCastManager.toggleCastMute() } }, weighted())
-        volumeButtons.addView(
-            panelButton("Vol +").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value + 1) } },
-            weighted(),
-        )
+        val volumeRow =
+            panelRow(
+                glassPill("-").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value - 1) } },
+                volumeLevel,
+                glassPill("+").apply { setOnClickListener { DlnaCastManager.setCastVolume(DlnaCastManager.castVolume.value + 1) } },
+            )
 
-        val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        options.addView(
-            panelButton(if (DlnaCastManager.phoneMuted.value) "Phone muted" else "Phone sound").apply {
-                setOnClickListener {
-                    DlnaCastManager.setPhoneMuted(!DlnaCastManager.phoneMuted.value)
-                    text = if (DlnaCastManager.phoneMuted.value) "Phone muted" else "Phone sound"
-                }
-            },
-            weighted(),
-        )
-        options.addView(
-            panelButton("Picture off").apply {
-                setOnClickListener { DlnaCastManager.setPhonePictureOff(!DlnaCastManager.phonePictureOff.value) }
-            },
-            weighted(),
-        )
+        val sessionRow =
+            panelRow(
+                glassPill("Stop video").apply { setOnClickListener { DlnaCastManager.stopPlayback() } },
+                glassPill("Disconnect", 0xFFFF8A80.toInt()).apply { setOnClickListener { DlnaCastManager.disconnect() } },
+            )
 
-        val sizeLabel = label("Circle size: ${CastBubblePrefs.sizeDp.value}")
+        val phoneButton = glassPill(if (DlnaCastManager.phoneMuted.value) "Phone silent" else "Phone sound")
+        phoneButton.setOnClickListener {
+            DlnaCastManager.setPhoneMuted(!DlnaCastManager.phoneMuted.value)
+            phoneButton.text = if (DlnaCastManager.phoneMuted.value) "Phone silent" else "Phone sound"
+        }
+        val phoneRow =
+            panelRow(
+                phoneButton,
+                glassPill("Picture off").apply { setOnClickListener { DlnaCastManager.setPhonePictureOff(!DlnaCastManager.phonePictureOff.value) } },
+            )
+
+        val sizeLabel = panelCaption("Circle size: ${CastBubblePrefs.sizeDp.value}")
         val sizeBar =
             seekBar(
                 max = CastBubblePrefs.SIZE_MAX - CastBubblePrefs.SIZE_MIN,
@@ -399,7 +425,7 @@ internal class CastBubbleService : Service() {
                 },
                 onCommit = {},
             ).apply { progress = CastBubblePrefs.sizeDp.value - CastBubblePrefs.SIZE_MIN }
-        val alphaLabel = label("Circle opacity: ${CastBubblePrefs.alphaPct.value}%")
+        val alphaLabel = panelCaption("Circle opacity: ${CastBubblePrefs.alphaPct.value}%")
         val alphaBar =
             seekBar(
                 max = CastBubblePrefs.ALPHA_MAX - CastBubblePrefs.ALPHA_MIN,
@@ -413,25 +439,30 @@ internal class CastBubbleService : Service() {
         val layout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                background =
-                    GradientDrawable().apply {
-                        cornerRadius = 16 * resources.displayMetrics.density
-                        setColor(0xE6000000.toInt())
-                    }
+                setPadding(dp(14), dp(8), dp(14), dp(12))
+                background = ContextCompat.getDrawable(this@CastBubbleService, R.drawable.bg_cast_panel_glass)
+                addView(panelSection("SEEK"))
                 addView(times)
                 addView(position)
-                addView(controls)
-                addView(volumeLabel)
+                addView(seekRow)
+                addView(panelDivider())
+                addView(panelSection("VOLUME"))
+                addView(volumeRow)
                 addView(volume)
-                addView(volumeButtons)
-                addView(options)
+                addView(panelDivider())
+                addView(panelSection("SESSION"))
+                addView(sessionRow)
+                addView(panelDivider())
+                addView(panelSection("PHONE"))
+                addView(phoneRow)
+                addView(panelDivider())
+                addView(panelSection("CIRCLE"))
                 addView(sizeLabel)
                 addView(sizeBar)
                 addView(alphaLabel)
                 addView(alphaBar)
             }
-        val params = overlayParams(dp(290), WindowManager.LayoutParams.WRAP_CONTENT)
+        val params = overlayParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT)
         panelParams = params
         panel = layout
         updatePanel()
@@ -476,7 +507,12 @@ internal class CastBubbleService : Service() {
         val volume = DlnaCastManager.castVolume.value
         panelVolume?.isEnabled = volume >= 0
         if (!scrubbingVolume) {
-            panelVolumeLabel?.text = if (volume >= 0) "TV volume: $volume" else "TV volume: not reported by the TV"
+            panelVolumeLabel?.text =
+                when {
+                    volume < 0 -> "Vol ?"
+                    volume == 0 -> "Muted"
+                    else -> "Vol $volume"
+                }
             if (volume >= 0) panelVolume?.progress = volume
         }
     }

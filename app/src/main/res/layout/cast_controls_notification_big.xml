@@ -1,25 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- gx7: the same controls card, expanded: a live position line above the buttons. Kept apart
-     from the collapsed layout so the collapsed card stays under the height cap. -->
+<!-- gx8: the glass controls card, expanded: one card divided into sections, each grouped and
+     readable at a glance. Seek (with where he is), volume (minus, level, plus), play/pause,
+     Stop video, and Disconnect as its own row so ending the video and ending the connection
+     are never the same tap. Kept apart from the collapsed layout so that one stays one row. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical">
+    android:background="@drawable/bg_cast_glass_card"
+    android:orientation="vertical"
+    android:paddingLeft="12dp"
+    android:paddingTop="10dp"
+    android:paddingRight="12dp"
+    android:paddingBottom="10dp">
 
     <TextView
         android:id="@+id/cast_controls_position"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"
+        android:gravity="center"
         android:singleLine="true"
-        android:paddingBottom="2dp"
-        android:textSize="12sp" />
+        android:textColor="#FFFFFFFF"
+        android:textSize="13sp" />
 
+    <!-- Seek section: both buttons stay visible, with the position above them. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
         android:orientation="horizontal"
-        android:weightSum="4">
+        android:weightSum="3">
 
         <Button
             android:id="@+id/cast_btn_seek_back"
@@ -27,8 +37,29 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:singleLine="true"
             android:text="-10s"
+            android:textColor="#FFFFFFFF"
             android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/cast_btn_play"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="6dp"
+            android:layout_marginRight="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:singleLine="true"
+            android:text="&#9654;"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp" />
 
         <Button
             android:id="@+id/cast_btn_seek_forward"
@@ -36,18 +67,87 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:singleLine="true"
             android:text="+10s"
+            android:textColor="#FFFFFFFF"
             android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_cast_glass_divider" />
+
+    <!-- Volume section: minus, the level (tap it to mute), plus. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:weightSum="3">
 
         <Button
-            android:id="@+id/cast_btn_circle"
+            android:id="@+id/cast_btn_vol_down"
             style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:ellipsize="end"
+            android:background="@drawable/bg_cast_glass_button"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
             android:singleLine="true"
-            android:textSize="11sp" />
+            android:text="-"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/cast_btn_vol_level"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="6dp"
+            android:layout_marginRight="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
+            android:ellipsize="end"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/cast_btn_vol_up"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:singleLine="true"
+            android:text="+"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_cast_glass_divider" />
+
+    <!-- Session section: Stop ends the video, Disconnect ends the connection to the TV. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:weightSum="3">
 
         <Button
             android:id="@+id/cast_btn_stop"
@@ -55,8 +155,42 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
             android:ellipsize="end"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
             android:singleLine="true"
-            android:textSize="11sp" />
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/cast_btn_circle"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="6dp"
+            android:layout_marginRight="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
+            android:ellipsize="end"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/cast_btn_disconnect"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_glass_button"
+            android:ellipsize="end"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:singleLine="true"
+            android:textColor="#FFFF8A80"
+            android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

@@ -105,6 +105,16 @@ internal fun PlayerDialogsContainer(
                         audioStreams = playerManager.getCastAudioStreams(),
                         muxedStreams = muxedStreams,
                         durationSeconds = playerManager.getDuration() / 1000,
+                        media =
+                            DlnaCastManager.CastMediaInfo(
+                                videoId = video.id,
+                                title = video.title,
+                                thumbnailUrl = video.thumbnailUrl,
+                                channelName = video.channelName,
+                                channelId = video.channelId,
+                                isMusic = video.isMusic,
+                                isShort = video.isShort,
+                            ),
                         onAllFailed = {
                             Handler(Looper.getMainLooper()).post {
                                 Toast.makeText(context, R.string.dlna_cast_failed, Toast.LENGTH_LONG).show()

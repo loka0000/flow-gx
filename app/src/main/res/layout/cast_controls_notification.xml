@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- gx7: custom controls card, collapsed. One row of buttons only: collapsed custom views are
-     height-capped, so anything taller risks the buttons being cut off. The position line and
-     the same buttons live in cast_controls_notification_big.xml for the expanded view. -->
+<!-- gx8: the glass controls card, collapsed. One row of pills only: collapsed custom views are
+     height-capped, so anything taller risks the buttons being cut off. The position line, the
+     volume section and the separate Disconnect button live in
+     cast_controls_notification_big.xml for the expanded view. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="@drawable/bg_cast_glass_card"
     android:orientation="horizontal"
-    android:weightSum="4">
+    android:padding="4dp"
+    android:weightSum="5">
 
     <Button
         android:id="@+id/cast_btn_seek_back"
@@ -14,8 +17,29 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
+        android:background="@drawable/bg_cast_glass_button"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingLeft="2dp"
+        android:paddingRight="2dp"
+        android:singleLine="true"
         android:text="-10s"
-        android:textSize="12sp" />
+        android:textColor="#FFFFFFFF"
+        android:textSize="11sp" />
+
+    <Button
+        android:id="@+id/cast_btn_play"
+        style="?android:attr/borderlessButtonStyle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:background="@drawable/bg_cast_glass_button"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:singleLine="true"
+        android:text="&#9654;"
+        android:textColor="#FFFFFFFF"
+        android:textSize="13sp" />
 
     <Button
         android:id="@+id/cast_btn_seek_forward"
@@ -23,17 +47,14 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:text="+10s"
-        android:textSize="12sp" />
-
-    <Button
-        android:id="@+id/cast_btn_circle"
-        style="?android:attr/borderlessButtonStyle"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:ellipsize="end"
+        android:background="@drawable/bg_cast_glass_button"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingLeft="2dp"
+        android:paddingRight="2dp"
         android:singleLine="true"
+        android:text="+10s"
+        android:textColor="#FFFFFFFF"
         android:textSize="11sp" />
 
     <Button
@@ -42,7 +63,29 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
+        android:background="@drawable/bg_cast_glass_button"
         android:ellipsize="end"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingLeft="2dp"
+        android:paddingRight="2dp"
         android:singleLine="true"
+        android:textColor="#FFFFFFFF"
+        android:textSize="11sp" />
+
+    <Button
+        android:id="@+id/cast_btn_disconnect"
+        style="?android:attr/borderlessButtonStyle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:background="@drawable/bg_cast_glass_button"
+        android:ellipsize="end"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingLeft="2dp"
+        android:paddingRight="2dp"
+        android:singleLine="true"
+        android:textColor="#FFFF8A80"
         android:textSize="11sp" />
 </LinearLayout>

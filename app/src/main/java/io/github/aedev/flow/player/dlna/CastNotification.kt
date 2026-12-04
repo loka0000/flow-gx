@@ -23,11 +23,11 @@ import java.util.Locale
 /**
  * The cast controls in the notification shade: a media card backed by [CastMediaSession], so it
  * carries a draggable seek bar plus play/pause. A second card ([postControls]) is a custom
- * RemoteViews layout with buttons for ±10s, show/hide of the floating remote, stop and TV
- * volume (Vol -, level / mute, Vol +); it does not depend on the OEM media template, which
- * drops notification actions on some devices (HONOR/MagicOS). The phone's
- * own volume keys are never touched. Lives only while a video cast is
- * active. Actions arrive as broadcasts to [receiver].
+ * RemoteViews glass card with sections for ±10s and the position, TV volume (minus, level /
+ * mute, plus), play/pause, Stop video and Disconnect; it does not depend on the OEM media
+ * template, which drops notification actions on some devices (HONOR/MagicOS). The phone's own
+ * volume keys are never touched. Lives only while a video cast is active. Actions arrive as
+ * broadcasts to [receiver].
  */
 internal object CastNotification {
     private const val TAG = "CastNotification"
@@ -44,6 +44,7 @@ internal object CastNotification {
     const val ACTION_VOL_DOWN = ACTION_PREFIX + "VOL_DOWN"
     const val ACTION_VOL_UP = ACTION_PREFIX + "VOL_UP"
     const val ACTION_VOL_MUTE = ACTION_PREFIX + "VOL_MUTE"
+    const val ACTION_DISCONNECT = ACTION_PREFIX + "DISCONNECT"
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var updateJob: Job? = null
@@ -81,11 +82,11 @@ internal object CastNotification {
             scope.launch {
                 // Repost the controls card as soon as the TV's volume or the circle toggle
                 // changes so its labels never lag the real state.
-                launch { DlnaCastManager.castVolume.collect { runCatching { postVolume() } } }
+                launch { DlnaCastManager.castVolume.collect { runCatching { postControls() } } }
+                launch { DlnaCastManager.castPlaying.collect { runCatching { postControls() } } }
                 launch { DlnaCastManager.bubbleVisible.collect { runCatching { postControls() } } }
             }
         runCatching { postControls() }
-        runCatching { postVolume() }
     }
 
     fun hide() {
@@ -154,7 +155,8 @@ internal object CastNotification {
                         if (DlnaCastManager.bubbleVisible.value) R.string.dlna_cast_hide_bubble else R.string.dlna_cast_show_bubble,
                     ),
                     CastBubbleService.togglePendingIntent(context),
-                ).addAction(0, context.getString(R.string.dlna_cast_stop), action(ACTION_STOP))
+                ).addAction(0, context.getString(R.string.dlna_cast_stop_video), action(ACTION_STOP))
+                .addAction(0, context.getString(R.string.dlna_cast_disconnect), action(ACTION_DISCONNECT))
         // Without the draw-over-apps grant the floating remote can only live inside the player.
         if (!CastBubbleService.isAvailable(context)) {
             val overlaySettings =
@@ -174,59 +176,70 @@ internal object CastNotification {
     }
 
     /**
-     * gx6: the controls card. The HONOR (MagicOS) media template drops notification actions and
-     * the session's rewind/ff/stop in its collapsed view, so the seek/circle/stop controls live
-     * in this single-row RemoteViews card: it renders identically on every shade, always fully
-     * visible (collapsed custom views are height-capped, so it stays one row). The media card
-     * above stays for its draggable seek bar and play/pause.
+     * gx8: the glass controls card. The HONOR (MagicOS) media template drops notification actions
+     * and the session's rewind/ff/stop, so every control lives in this custom RemoteViews card:
+     * collapsed it is one row of pills under the height cap; expanded it is one card divided into
+     * sections (seek with the position, volume, and a session row where Stop video and Disconnect
+     * are separate). The media card above stays for its draggable seek bar and play/pause.
      */
     private fun postControls() {
         val context = appContext ?: return
+        val playing = DlnaCastManager.castPlaying.value
         val positionSeconds = DlnaCastManager.castPosition.value / 1000
         val durationSeconds = DlnaCastManager.castDuration.value / 1000
-        val positionText = "${formatTime(positionSeconds)} / ${formatTime(durationSeconds)}"
-        // Collapsed card: buttons only (the height cap). Expanded card adds the live position line.
-        val views = controlsViews(context, R.layout.cast_controls_notification, null)
-        val bigViews = controlsViews(context, R.layout.cast_controls_notification_big, positionText)
-        customCard(context, views, bigViews, CONTROLS_NOTIFICATION_ID, "controls")
-    }
-
-    private fun controlsViews(
-        context: Context,
-        layout: Int,
-        positionText: String?,
-    ): android.widget.RemoteViews =
-        android.widget.RemoteViews(context.packageName, layout).apply {
-            positionText?.let { setTextViewText(R.id.cast_controls_position, it) }
-            action(ACTION_SEEK_BACK)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_back, it) }
-            action(ACTION_SEEK_FORWARD)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_forward, it) }
-            action(ACTION_STOP)?.let { setOnClickPendingIntent(R.id.cast_btn_stop, it) }
-            setTextViewText(R.id.cast_btn_stop, context.getString(R.string.dlna_cast_stop))
-            setTextViewText(
-                R.id.cast_btn_circle,
-                context.getString(
-                    if (DlnaCastManager.bubbleVisible.value) {
-                        R.string.dlna_cast_hide_remote_short
-                    } else {
-                        R.string.dlna_cast_show_remote_short
-                    },
-                ),
-            )
-            setOnClickPendingIntent(R.id.cast_btn_circle, CastBubbleService.togglePendingIntent(context))
-        }
-
-    /** gx6: TV volume row (Vol -, level / mute, Vol +) as a custom card; see [postControls]. */
-    private fun postVolume() {
-        val context = appContext ?: return
         val volume = DlnaCastManager.castVolume.value
-        val views =
-            android.widget.RemoteViews(context.packageName, R.layout.cast_volume_notification).apply {
-                action(ACTION_VOL_DOWN)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_down, it) }
-                action(ACTION_VOL_UP)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_up, it) }
-                action(ACTION_VOL_MUTE)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_level, it) }
-                setTextViewText(R.id.cast_btn_vol_level, if (volume >= 0) "Vol $volume" else "Vol ?")
+        val levelText =
+            when {
+                volume < 0 -> context.getString(R.string.dlna_cast_volume_unknown)
+                volume == 0 -> context.getString(R.string.dlna_cast_muted)
+                else -> context.getString(R.string.dlna_cast_volume_level, volume)
             }
-        customCard(context, views, null, VOLUME_NOTIFICATION_ID, "volume")
+        val playGlyph = if (playing) "\u23F8" else "\u25B6"
+        val positionText =
+            if (durationSeconds > 0) {
+                "${formatTime(positionSeconds)} / ${formatTime(durationSeconds)}"
+            } else {
+                formatTime(positionSeconds)
+            }
+        val collapsed =
+            android.widget.RemoteViews(context.packageName, R.layout.cast_controls_notification).apply {
+                setTextViewText(R.id.cast_btn_play, playGlyph)
+                setTextViewText(R.id.cast_btn_stop, context.getString(R.string.dlna_cast_stop_video_short))
+                setTextViewText(R.id.cast_btn_disconnect, context.getString(R.string.dlna_cast_disconnect_short))
+                action(ACTION_SEEK_BACK)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_back, it) }
+                action(ACTION_PLAY_PAUSE)?.let { setOnClickPendingIntent(R.id.cast_btn_play, it) }
+                action(ACTION_SEEK_FORWARD)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_forward, it) }
+                action(ACTION_STOP)?.let { setOnClickPendingIntent(R.id.cast_btn_stop, it) }
+                action(ACTION_DISCONNECT)?.let { setOnClickPendingIntent(R.id.cast_btn_disconnect, it) }
+            }
+        val expanded =
+            android.widget.RemoteViews(context.packageName, R.layout.cast_controls_notification_big).apply {
+                setTextViewText(R.id.cast_controls_position, positionText)
+                setTextViewText(R.id.cast_btn_play, playGlyph)
+                setTextViewText(R.id.cast_btn_stop, context.getString(R.string.dlna_cast_stop_video))
+                setTextViewText(R.id.cast_btn_disconnect, context.getString(R.string.dlna_cast_disconnect))
+                setTextViewText(R.id.cast_btn_vol_level, levelText)
+                setTextViewText(
+                    R.id.cast_btn_circle,
+                    context.getString(
+                        if (DlnaCastManager.bubbleVisible.value) {
+                            R.string.dlna_cast_hide_remote_short
+                        } else {
+                            R.string.dlna_cast_show_remote_short
+                        },
+                    ),
+                )
+                action(ACTION_SEEK_BACK)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_back, it) }
+                action(ACTION_PLAY_PAUSE)?.let { setOnClickPendingIntent(R.id.cast_btn_play, it) }
+                action(ACTION_SEEK_FORWARD)?.let { setOnClickPendingIntent(R.id.cast_btn_seek_forward, it) }
+                action(ACTION_VOL_DOWN)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_down, it) }
+                action(ACTION_VOL_MUTE)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_level, it) }
+                action(ACTION_VOL_UP)?.let { setOnClickPendingIntent(R.id.cast_btn_vol_up, it) }
+                action(ACTION_STOP)?.let { setOnClickPendingIntent(R.id.cast_btn_stop, it) }
+                CastBubbleService.togglePendingIntent(context).let { setOnClickPendingIntent(R.id.cast_btn_circle, it) }
+                action(ACTION_DISCONNECT)?.let { setOnClickPendingIntent(R.id.cast_btn_disconnect, it) }
+            }
+        customCard(context, collapsed, expanded, CONTROLS_NOTIFICATION_ID, "controls")
     }
 
     private fun customCard(
@@ -294,7 +307,8 @@ internal object CastNotification {
                     ACTION_PLAY_PAUSE -> DlnaCastManager.toggleCastPlayback()
                     ACTION_SEEK_BACK -> DlnaCastManager.seekRelative(-10)
                     ACTION_SEEK_FORWARD -> DlnaCastManager.seekRelative(10)
-                    ACTION_STOP -> {
+                    ACTION_STOP -> DlnaCastManager.stopPlayback()
+                    ACTION_DISCONNECT -> {
                         // disconnect() hides the notification asynchronously; hide now so the
                         // refresh below cannot leave a ghost notification behind.
                         DlnaCastManager.disconnect()
@@ -324,6 +338,7 @@ internal object CastNotification {
                 addAction(ACTION_VOL_DOWN)
                 addAction(ACTION_VOL_UP)
                 addAction(ACTION_VOL_MUTE)
+                addAction(ACTION_DISCONNECT)
             }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
