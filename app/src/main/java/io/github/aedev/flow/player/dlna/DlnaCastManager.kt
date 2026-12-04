@@ -500,6 +500,7 @@ object DlnaCastManager {
      */
     fun stopPlayback() {
         val device = _currentDevice.value ?: return
+        userStopped = true
         val media = castMedia
         scope.launch {
             runCatching { saveCastProgress(device, media) }
@@ -567,6 +568,7 @@ object DlnaCastManager {
 
     fun resume() {
         val device = _currentDevice.value ?: return
+        userStopped = false
         scope.launch {
             try {
                 transport.play(device)
@@ -780,15 +782,41 @@ object DlnaCastManager {
         }
     }
 
+    /** gx8: set when the user taps Stop video, so the TV sitting in STOPPED is expected, not a dropped player. */
+    @Volatile
+    private var userStopped = false
+
     private fun startPositionPolling(device: DlnaDevice) {
+        userStopped = false
         positionPollingJob?.cancel()
         positionPollingJob =
             scope.launch {
                 var failures = 0
+                var sawPlayback = false
+                var idlePolls = 0
                 while (_currentDevice.value != null) {
                     try {
                         parsePositionInfo(transport.position(device))
                         failures = 0
+                        // gx8: if the TV leaves its player (STOPPED / NO_MEDIA_PRESENT) after it had
+                        // been playing, and the user did not press Stop video, the cast is over:
+                        // say so instead of showing "connected" for a TV that gave up.
+                        val state = runCatching { transport.state(device) }.getOrNull()
+                        if (state == "PLAYING" || state == "PAUSED_PLAYBACK" || state == "TRANSITIONING") {
+                            sawPlayback = true
+                            idlePolls = 0
+                        } else if (sawPlayback && !userStopped && (state == "STOPPED" || state == "NO_MEDIA_PRESENT")) {
+                            idlePolls++
+                            CastLog.w("DlnaSeek", "TV reports $state ($idlePolls) after playing")
+                            if (idlePolls >= 4) {
+                                CastLog.w("DlnaSeek", "TV left its player, ending the cast")
+                                runCatching { saveCastProgress(null, castMedia) }
+                                disconnect()
+                                return@launch
+                            }
+                        } else {
+                            idlePolls = 0
+                        }
                     } catch (e: Exception) {
                         failures++
                         Log.d(TAG, "Position poll error ($failures): ${e.message}")
