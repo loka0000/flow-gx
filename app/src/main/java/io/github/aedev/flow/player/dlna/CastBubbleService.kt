@@ -16,9 +16,11 @@ import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -47,6 +49,9 @@ internal class CastBubbleService : Service() {
     private var windowManager: WindowManager? = null
     private var bubble: View? = null
     private var panel: View? = null
+
+    /** gx9: a full-screen invisible layer under the panel; a tap on it, or Back, closes the panel. */
+    private var scrim: View? = null
     private var tickJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -302,6 +307,8 @@ internal class CastBubbleService : Service() {
     private fun closePanel() {
         val wm = windowManager
         panel?.let { runCatching { wm?.removeView(it) } }
+        scrim?.let { runCatching { wm?.removeView(it) } }
+        scrim = null
         panel = null
         panelParams = null
         panelTimes = null
@@ -468,7 +475,41 @@ internal class CastBubbleService : Service() {
         panel = layout
         updatePanel()
         placePanel()
+        // gx9: scrim first (below the panel), then the panel, then the circle goes back on top so
+        // tapping it always closes the panel.
+        val scrimView =
+            object : FrameLayout(this) {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                        if (event.action == KeyEvent.ACTION_UP) closePanel()
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }.apply { setOnClickListener { closePanel() } }
+        val scrimParams =
+            WindowManager
+                .LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    // Focusable on purpose: only a focusable window receives the Back key.
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT,
+                ).apply { gravity = Gravity.TOP or Gravity.START }
+        runCatching { wm.addView(scrimView, scrimParams) }.onSuccess { scrim = scrimView }
         wm.addView(layout, params)
+        bubble?.post { raiseBubble() }
+    }
+
+    /** Re-adds the circle so it is the topmost overlay window, above the panel and its scrim. */
+    private fun raiseBubble() {
+        val wm = windowManager ?: return
+        val view = bubble ?: return
+        val params = bubbleParams ?: return
+        if (panel == null) return
+        runCatching { wm.removeView(view) }
+        runCatching { wm.addView(view, params) }
     }
 
     /** Puts the panel right beside the circle: to its right, or to its left when there is no room. */
