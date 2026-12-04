@@ -18,6 +18,15 @@ internal data class CastItem(
 
 /** The XML a renderer is sent: SOAP envelopes for AVTransport actions and the DIDL-Lite item metadata. */
 internal object CastXml {
+    /**
+     * `HH:MM:SS` for a SOAP Seek target. Always ASCII digits: String.format with the default locale
+     * writes Arabic-Indic digits on an Arabic phone, and the TV answers UPnP error 402.
+     */
+    fun clock(totalSeconds: Long): String {
+        val s = totalSeconds.coerceAtLeast(0)
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+    }
+
     fun soapEnvelope(
         action: String,
         serviceType: String,
@@ -68,7 +77,8 @@ internal object CastXml {
     }
 
     /** A DIDL-Lite `res` duration, `H:MM:SS.000`. */
-    fun formatDuration(seconds: Long): String = "%d:%02d:%02d.000".format(seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+    fun formatDuration(seconds: Long): String =
+        String.format(java.util.Locale.US, "%d:%02d:%02d.000", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
 
     fun escape(s: String) =
         s

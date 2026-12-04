@@ -70,4 +70,20 @@ class CastXmlTest {
         assertThat(CastXml.guessContentType("https://x/videoplayback?itag=18", "audio/mp4")).isEqualTo("video/mp4")
         assertThat(CastXml.guessContentType("https://x/file", "video/webm")).isEqualTo("video/webm")
     }
+
+    @Test
+    fun `seek target and durations use ASCII digits under an Arabic locale`() {
+        val saved = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale("ar"))
+        try {
+            assertThat(CastXml.clock(255)).isEqualTo("00:04:15")
+            assertThat(CastXml.clock(3_725)).isEqualTo("01:02:05")
+            assertThat(CastXml.clock(-5)).isEqualTo("00:00:00")
+            assertThat(CastXml.formatDuration(2_377)).isEqualTo("0:39:37.000")
+            val soapTarget = "<Target>" + CastXml.clock(441) + "</Target>"
+            assertThat(soapTarget.all { it.code < 128 }).isTrue()
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
+    }
 }

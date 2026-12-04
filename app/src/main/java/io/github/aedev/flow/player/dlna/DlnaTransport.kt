@@ -34,10 +34,7 @@ internal class DlnaTransport(
         device: DlnaDevice,
         positionSeconds: Long,
     ) {
-        val hours = positionSeconds / 3600
-        val minutes = (positionSeconds % 3600) / 60
-        val seconds = positionSeconds % 60
-        val target = String.format("%02d:%02d:%02d", hours, minutes, seconds)
+        val target = CastXml.clock(positionSeconds)
         send(device, "Seek", "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>")
     }
 
@@ -56,10 +53,7 @@ internal class DlnaTransport(
         device: DlnaDevice,
         positionSeconds: Long,
     ) {
-        val hours = positionSeconds / 3600
-        val minutes = (positionSeconds % 3600) / 60
-        val seconds = positionSeconds % 60
-        val target = String.format("%02d:%02d:%02d", hours, minutes, seconds)
+        val target = CastXml.clock(positionSeconds)
         send(device, "Seek", "<InstanceID>0</InstanceID><Unit>ABS_TIME</Unit><Target>$target</Target>")
     }
 
@@ -171,8 +165,7 @@ internal class DlnaTransport(
             "<InstanceID>0</InstanceID><Unit>$unit</Unit><Target>${clock(positionSeconds)}</Target>",
         )
 
-    private fun clock(totalSeconds: Long): String =
-        String.format("%02d:%02d:%02d", totalSeconds / 3600, (totalSeconds % 3600) / 60, totalSeconds % 60)
+    private fun clock(totalSeconds: Long): String = CastXml.clock(totalSeconds)
 
     private fun sendWithResponse(
         device: DlnaDevice,
