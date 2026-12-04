@@ -54,6 +54,9 @@ object DlnaCastManager {
     )
 
     private const val TAG = "DlnaCastManager"
+
+    /** gx8: everything a seek does, in one filterable tag for a logcat. */
+    private const val SEEK_TAG = "DlnaSeek"
     private const val STOP_TIMEOUT_MS = 5_000L
     private const val SEGMENTED_START_TIMEOUT_MS = 10_000L
     private const val MUXED_START_TIMEOUT_MS = 30_000L
@@ -581,33 +584,99 @@ object DlnaCastManager {
     fun seekRelative(deltaSeconds: Long) {
         val device = _currentDevice.value ?: return
         scope.launch {
-            // gx7: compute the target from the renderer's live position, not the cached flow.
-            // The cached position comes from the 1 s poll and can lag or freeze, and clamping
-            // the target to a cached duration collapsed it to 0 whenever the TV reported no
-            // duration - which made ±10 look dead while the absolute seek bar kept working.
-            val live = runCatching { transport.position(device).position }.getOrNull()
-            val base = live ?: (_castPosition.value / 1000)
+            // The target comes from the renderer's live position, never from the cached flow: the
+            // cached one comes from the 1 s poll and can lag or freeze.
+            val live = positionSecondsOf(device)
             live?.let { _castPosition.value = it * 1000 }
+            val base = live ?: (_castPosition.value / 1000)
             val duration = _castDuration.value / 1000
             val raw = base + deltaSeconds
             val target = if (duration > 0) raw.coerceIn(0, duration) else raw.coerceAtLeast(0)
-            Log.d(TAG, "seekRelative $deltaSeconds: live=$live base=$base duration=$duration target=$target")
-            seekAbsolute(device, target)
+            seekToTarget(device, target, "±${deltaSeconds}s")
         }
     }
 
-    /** Seeks with ABS_TIME directly; Smart_DMR ignores REL_TIME silently, so ±10 does not try it. */
-    private suspend fun seekAbsolute(
+    private suspend fun positionSecondsOf(device: DlnaDevice): Long? = runCatching { transport.position(device).position }.getOrNull()
+
+    /** True once the renderer reports a position at, or clearly nearer, [target]. */
+    private suspend fun awaitSeekTarget(
+        device: DlnaDevice,
+        target: Long,
+        from: Long?,
+    ): Boolean {
+        repeat(3) {
+            delay(700)
+            val now = positionSecondsOf(device)
+            if (now != null) {
+                val atTarget = kotlin.math.abs(now - target) <= SEEK_TOLERANCE_S
+                val nearer = from != null && kotlin.math.abs(now - target) < kotlin.math.abs(from - target) - 1
+                if (atTarget || nearer) {
+                    _castPosition.value = now * 1000
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /**
+     * gx8: every seek goes through here, and it proves what the TV does instead of assuming.
+     *
+     * The renderer is asked what it supports, then the seek is sent as ABS_TIME, then again while
+     * paused, then as REL_TIME. Each attempt logs the exact SOAP request, the renderer's own
+     * answer (status code plus body, fault included) and the position it reports afterwards. If
+     * none of the three moves it, the user is told the TV ignored the seek; the UI never pretends.
+     */
+    private suspend fun seekToTarget(
         device: DlnaDevice,
         targetSeconds: Long,
+        source: String,
     ) {
-        try {
-            transport.seekAbsTime(device, targetSeconds)
-        } catch (e: Exception) {
-            Log.e(TAG, "seek ABS_TIME failed: ${e.message}")
+        val from = positionSecondsOf(device)
+        Log.i(SEEK_TAG, "seek($source) target=${targetSeconds}s from=${from}s playing=${_castPlaying.value} duration=${_castDuration.value / 1000}s")
+        Log.i(SEEK_TAG, "actions: " + transport.raw(device, "GetCurrentTransportActions", "<InstanceID>0</InstanceID>"))
+        Log.i(SEEK_TAG, "transport: " + transport.raw(device, "GetTransportInfo", "<InstanceID>0</InstanceID>"))
+        Log.i(SEEK_TAG, "position before: " + transport.raw(device, "GetPositionInfo", "<InstanceID>0</InstanceID>"))
+
+        Log.i(SEEK_TAG, "ABS_TIME: " + transport.seekRaw(device, "ABS_TIME", targetSeconds))
+        if (awaitSeekTarget(device, targetSeconds, from)) {
+            Log.i(SEEK_TAG, "ABS_TIME moved the renderer to ${_castPosition.value / 1000}s")
+            return
         }
-        delay(800)
-        runCatching { transport.position(device).position }.getOrNull()?.let { _castPosition.value = it * 1000 }
+
+        val wasPlaying = _castPlaying.value
+        if (wasPlaying) {
+            runCatching { transport.pause(device) }
+            delay(600)
+        }
+        Log.i(SEEK_TAG, "paused ABS_TIME: " + transport.seekRaw(device, "ABS_TIME", targetSeconds))
+        val pausedWorked = awaitSeekTarget(device, targetSeconds, from)
+        if (wasPlaying) runCatching { transport.play(device) }
+        if (pausedWorked) {
+            Log.i(SEEK_TAG, "paused ABS_TIME moved the renderer to ${_castPosition.value / 1000}s")
+            return
+        }
+
+        Log.i(SEEK_TAG, "REL_TIME: " + transport.seekRaw(device, "REL_TIME", targetSeconds))
+        if (awaitSeekTarget(device, targetSeconds, from)) {
+            Log.i(SEEK_TAG, "REL_TIME moved the renderer to ${_castPosition.value / 1000}s")
+            return
+        }
+
+        Log.w(SEEK_TAG, "SEEK REFUSED: renderer stayed at ${positionSecondsOf(device)}s, wanted ${targetSeconds}s")
+        notifySeekRefused()
+    }
+
+    /** gx8: the seek did not happen, so say so instead of leaving the bar to snap back in silence. */
+    private fun notifySeekRefused() {
+        val context = appContext ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                android.widget.Toast
+                    .makeText(context, context.getString(io.github.aedev.flow.R.string.dlna_cast_seek_refused), android.widget.Toast.LENGTH_SHORT)
+                    .show()
+            }
+        }
     }
 
     /** One live position/duration read, so the panel and notification never depend on the poll alone. */
@@ -620,42 +689,7 @@ object DlnaCastManager {
     fun castSeekTo(positionMs: Long) {
         val device = _currentDevice.value ?: return
         val target = (positionMs / 1000).coerceAtLeast(0)
-        scope.launch { seekVerified(device, target) }
-    }
-
-    /**
-     * Sends the seek as REL_TIME, then confirms with GetPositionInfo: some renderers answer OK but
-     * ignore REL_TIME, so when the position doesn't move to the target the seek is retried as
-     * ABS_TIME. While playing, a position within [SEEK_TOLERANCE_S] of the target counts.
-     */
-    private suspend fun seekVerified(
-        device: DlnaDevice,
-        targetSeconds: Long,
-    ) {
-        val before = runCatching { transport.position(device).position }.getOrNull()
-        try {
-            transport.seek(device, targetSeconds)
-        } catch (e: Exception) {
-            Log.e(TAG, "seek REL_TIME failed: ${e.message}")
-        }
-        delay(1_500)
-        val after = runCatching { transport.position(device).position }.getOrNull()
-        val reached =
-            after != null &&
-                (kotlin.math.abs(after - targetSeconds) <= SEEK_TOLERANCE_S ||
-                    (before != null && kotlin.math.abs(after - targetSeconds) < kotlin.math.abs(before - targetSeconds)))
-        if (reached) {
-            after?.let { _castPosition.value = it * 1000 }
-            return
-        }
-        Log.w(TAG, "REL_TIME seek ignored (at $after, wanted $targetSeconds), retrying as ABS_TIME")
-        try {
-            transport.seekAbsTime(device, targetSeconds)
-        } catch (e: Exception) {
-            Log.e(TAG, "seek ABS_TIME failed: ${e.message}")
-        }
-        delay(1_000)
-        runCatching { transport.position(device).position }.getOrNull()?.let { _castPosition.value = it * 1000 }
+        scope.launch { seekToTarget(device, target, "bar") }
     }
 
     fun setCastVolume(volume: Int) {

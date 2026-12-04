@@ -295,6 +295,7 @@ internal class CastBubbleService : Service() {
     private var panelPosition: SeekBar? = null
     private var panelVolume: SeekBar? = null
     private var panelVolumeLabel: TextView? = null
+    private var panelPlayButton: TextView? = null
     private var scrubbingPosition = false
     private var scrubbingVolume = false
 
@@ -496,7 +497,7 @@ internal class CastBubbleService : Service() {
     private fun updatePanel() {
         val positionSeconds = DlnaCastManager.castPosition.value / 1000
         val durationSeconds = DlnaCastManager.castDuration.value / 1000
-        if (!scrubbingPosition) {
+        if (panelPosition?.isPressed != true) {
             panelTimes?.text = "${formatTime(positionSeconds)} / ${formatTime(durationSeconds)}"
             panelPosition?.let {
                 it.max = durationSeconds.toInt().coerceAtLeast(1)
@@ -506,7 +507,7 @@ internal class CastBubbleService : Service() {
         panelPlayButton?.text = if (DlnaCastManager.castPlaying.value) "⏸" else "▶"
         val volume = DlnaCastManager.castVolume.value
         panelVolume?.isEnabled = volume >= 0
-        if (!scrubbingVolume) {
+        if (panelVolume?.isPressed != true) {
             panelVolumeLabel?.text =
                 when {
                     volume < 0 -> "Vol ?"

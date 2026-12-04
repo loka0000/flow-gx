@@ -137,6 +137,43 @@ internal class DlnaTransport(
         }
     }
 
+    /**
+     * gx8: a raw AVTransport exchange that logs the request and the renderer's own answer, so a
+     * command the TV silently ignores shows up in a logcat instead of only being suspected.
+     */
+    fun raw(
+        device: DlnaDevice,
+        action: String,
+        args: String,
+    ): String =
+        runCatching {
+            http.newCall(request(device, action, args)).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val answer = "HTTP ${response.code} ${body.take(500)}"
+                Log.i(SOAP_LOG_TAG, "$action $args -> $answer")
+                answer
+            }
+        }.getOrElse { e ->
+            val answer = "FAILED ${e.message}"
+            Log.w(SOAP_LOG_TAG, "$action $args -> $answer")
+            answer
+        }
+
+    /** gx8: a Seek in [unit] (ABS_TIME or REL_TIME), answered and logged verbatim. */
+    fun seekRaw(
+        device: DlnaDevice,
+        unit: String,
+        positionSeconds: Long,
+    ): String =
+        raw(
+            device,
+            "Seek",
+            "<InstanceID>0</InstanceID><Unit>$unit</Unit><Target>${clock(positionSeconds)}</Target>",
+        )
+
+    private fun clock(totalSeconds: Long): String =
+        String.format("%02d:%02d:%02d", totalSeconds / 3600, (totalSeconds % 3600) / 60, totalSeconds % 60)
+
     private fun sendWithResponse(
         device: DlnaDevice,
         action: String,
@@ -157,6 +194,7 @@ internal class DlnaTransport(
 
     private companion object {
         const val TAG = "DlnaCastManager"
+        const val SOAP_LOG_TAG = "DlnaSoap"
         const val AV_TRANSPORT = "urn:schemas-upnp-org:service:AVTransport:1"
         const val RENDERING_CONTROL = "urn:schemas-upnp-org:service:RenderingControl:1"
         val SOAP_TYPE = "text/xml; charset=\"utf-8\"".toMediaType()

@@ -3107,6 +3107,7 @@
     <string name="dlna_cast_remote_title">Casting to %1$s</string>
     <string name="dlna_cast_seek_back">Back 10 seconds</string>
     <string name="dlna_cast_seek_forward">Forward 10 seconds</string>
+    <string name="dlna_cast_seek_refused">The TV ignored the seek</string>
     <string name="dlna_cast_play">Play on TV</string>
     <string name="dlna_cast_pause">Pause on TV</string>
     <string name="dlna_cast_show_bubble">Show floating remote</string>
