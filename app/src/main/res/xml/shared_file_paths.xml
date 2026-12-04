@@ -9,4 +9,7 @@
     <cache-path
         name="lyrics"
         path="lyrics/" />
+    <cache-path
+        name="castlog"
+        path="castlog/" />
 </paths>

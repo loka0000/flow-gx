@@ -3098,6 +3098,9 @@
     <string name="settings_cast_size_summary">Applied at once, also while casting</string>
     <string name="settings_cast_opacity_title">Circle opacity</string>
     <string name="settings_cast_opacity_summary">Lower is more transparent</string>
+    <string name="settings_cast_log_title">Share cast log</string>
+    <string name="settings_cast_log_summary">Send the record of what the TV answered to seeks, to help fix problems</string>
+    <string name="settings_cast_log_empty">No cast log yet. Cast a video and press a seek button first.</string>
     <string name="settings_cast_footer">The circle only appears while a cast is running, and needs the Android permission to draw over other apps.</string>
     <string name="dlna_cast_to_device">Cast to Device</string>
     <string name="dlna_no_devices">No DLNA/UPnP renderers found on this network.\n\nMake sure your TV or media player (VLC, Kodi, etc.) is on the same Wi-Fi network and has media renderer mode enabled.</string>

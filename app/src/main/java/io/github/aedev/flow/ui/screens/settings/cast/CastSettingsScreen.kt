@@ -16,7 +16,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.aedev.flow.R
+import androidx.core.content.FileProvider
+import android.widget.Toast
 import io.github.aedev.flow.player.dlna.CastBubblePrefs
+import io.github.aedev.flow.player.dlna.CastLog
 import io.github.aedev.flow.player.dlna.DlnaCastManager
 import io.github.aedev.flow.ui.components.settings.SettingsPage
 import io.github.aedev.flow.ui.components.settings.nav
@@ -86,6 +89,28 @@ internal fun CastSettingsScreen(
                 onValueCommitted = { CastBubblePrefs.setAlphaPct(it.toInt()) },
                 valueRange = CastBubblePrefs.ALPHA_MIN.toFloat()..CastBubblePrefs.ALPHA_MAX.toFloat(),
                 valueLabel = { it.toInt().toString() + "%" },
+            )
+            nav(
+                CastIndex.log,
+                showChevron = false,
+                onClick = {
+                    val logFile = CastLog.file(context)
+                    if (logFile == null) {
+                        Toast.makeText(context, R.string.settings_cast_log_empty, Toast.LENGTH_LONG).show()
+                    } else {
+                        runCatching {
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", logFile)
+                            val send =
+                                Intent(Intent.ACTION_SEND)
+                                    .setType("text/plain")
+                                    .putExtra(Intent.EXTRA_STREAM, uri)
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            context.startActivity(
+                                Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                },
             )
         }
     }

@@ -24,5 +24,7 @@ internal object CastIndex {
     val size = entry("size", R.string.settings_cast_size_title, R.string.settings_cast_size_summary)
     val opacity = entry("opacity", R.string.settings_cast_opacity_title, R.string.settings_cast_opacity_summary)
 
-    val all = listOf(bubble, overlay, size, opacity)
+    val log = entry("log", R.string.settings_cast_log_title, R.string.settings_cast_log_summary)
+
+    val all = listOf(bubble, overlay, size, opacity, log)
 }

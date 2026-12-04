@@ -5844,4 +5844,7 @@
     <string name="dlna_cast_show_remote_short">إظهار الريموت</string>
     <string name="dlna_cast_hide_remote_short">إخفاء الريموت</string>
     <string name="dlna_cast_seek_refused">التلفاز تجاهل التقديم</string>
+    <string name="settings_cast_log_title">مشاركة سجل البث</string>
+    <string name="settings_cast_log_summary">أرسل سجل ردود التلفاز على التقديم للمساعدة في إصلاح المشاكل</string>
+    <string name="settings_cast_log_empty">لا يوجد سجل بعد. ابدأ بث فيديو واضغط زر التقديم أولاً.</string>
 </resources>

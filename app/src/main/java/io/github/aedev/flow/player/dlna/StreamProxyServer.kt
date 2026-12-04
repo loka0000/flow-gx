@@ -321,6 +321,7 @@ class StreamProxyServer private constructor() {
             }
 
             Log.d(TAG, "Request: $requestLine")
+            CastLog.i("DlnaProxy", "$requestLine range=${headers["range"]}")
 
             val parts = requestLine.split(" ")
             if (parts.size < 2) {
@@ -438,6 +439,8 @@ class StreamProxyServer private constructor() {
                 append("Accept-Ranges: bytes\r\n")
                 append("Access-Control-Allow-Origin: *\r\n")
                 append("Connection: close\r\n")
+                append("transferMode.dlna.org: Interactive\r\n")
+                append("contentFeatures.dlna.org: DLNA.ORG_OP=11;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
                 append("\r\n")
             }
         output.write(headers.toByteArray())
@@ -470,6 +473,7 @@ class StreamProxyServer private constructor() {
                 return
             }
 
+            CastLog.i("DlnaProxy", "upstream ${response.code} range=${rangeHeader} content-range=${response.header("Content-Range")} length=${response.header("Content-Length")}")
             val body =
                 response.body ?: run {
                     sendError(output, 502, "No Body")
@@ -499,8 +503,8 @@ class StreamProxyServer private constructor() {
                     append("Accept-Ranges: bytes\r\n")
                     append("Access-Control-Allow-Origin: *\r\n")
                     append("Connection: close\r\n")
-                    append("transferMode.dlna.org: Streaming\r\n")
-                    append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
+                    append("transferMode.dlna.org: Interactive\r\n")
+                    append("contentFeatures.dlna.org: DLNA.ORG_OP=11;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
                     append("\r\n")
                 }
 

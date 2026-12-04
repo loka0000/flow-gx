@@ -216,6 +216,7 @@ object DlnaCastManager {
 
     fun startDiscovery(context: Context) {
         appContext = context.applicationContext
+        CastLog.init(context)
         discoveryJob?.cancel()
         _devices.value = emptyList()
 
@@ -633,14 +634,14 @@ object DlnaCastManager {
         source: String,
     ) {
         val from = positionSecondsOf(device)
-        Log.i(SEEK_TAG, "seek($source) target=${targetSeconds}s from=${from}s playing=${_castPlaying.value} duration=${_castDuration.value / 1000}s")
-        Log.i(SEEK_TAG, "actions: " + transport.raw(device, "GetCurrentTransportActions", "<InstanceID>0</InstanceID>"))
-        Log.i(SEEK_TAG, "transport: " + transport.raw(device, "GetTransportInfo", "<InstanceID>0</InstanceID>"))
-        Log.i(SEEK_TAG, "position before: " + transport.raw(device, "GetPositionInfo", "<InstanceID>0</InstanceID>"))
+        CastLog.i(SEEK_TAG, "seek($source) target=${targetSeconds}s from=${from}s playing=${_castPlaying.value} duration=${_castDuration.value / 1000}s")
+        CastLog.i(SEEK_TAG, "actions: " + transport.raw(device, "GetCurrentTransportActions", "<InstanceID>0</InstanceID>"))
+        CastLog.i(SEEK_TAG, "transport: " + transport.raw(device, "GetTransportInfo", "<InstanceID>0</InstanceID>"))
+        CastLog.i(SEEK_TAG, "position before: " + transport.raw(device, "GetPositionInfo", "<InstanceID>0</InstanceID>"))
 
-        Log.i(SEEK_TAG, "ABS_TIME: " + transport.seekRaw(device, "ABS_TIME", targetSeconds))
+        CastLog.i(SEEK_TAG, "ABS_TIME: " + transport.seekRaw(device, "ABS_TIME", targetSeconds))
         if (awaitSeekTarget(device, targetSeconds, from)) {
-            Log.i(SEEK_TAG, "ABS_TIME moved the renderer to ${_castPosition.value / 1000}s")
+            CastLog.i(SEEK_TAG, "ABS_TIME moved the renderer to ${_castPosition.value / 1000}s")
             return
         }
 
@@ -649,21 +650,21 @@ object DlnaCastManager {
             runCatching { transport.pause(device) }
             delay(600)
         }
-        Log.i(SEEK_TAG, "paused ABS_TIME: " + transport.seekRaw(device, "ABS_TIME", targetSeconds))
+        CastLog.i(SEEK_TAG, "paused ABS_TIME: " + transport.seekRaw(device, "ABS_TIME", targetSeconds))
         val pausedWorked = awaitSeekTarget(device, targetSeconds, from)
         if (wasPlaying) runCatching { transport.play(device) }
         if (pausedWorked) {
-            Log.i(SEEK_TAG, "paused ABS_TIME moved the renderer to ${_castPosition.value / 1000}s")
+            CastLog.i(SEEK_TAG, "paused ABS_TIME moved the renderer to ${_castPosition.value / 1000}s")
             return
         }
 
-        Log.i(SEEK_TAG, "REL_TIME: " + transport.seekRaw(device, "REL_TIME", targetSeconds))
+        CastLog.i(SEEK_TAG, "REL_TIME: " + transport.seekRaw(device, "REL_TIME", targetSeconds))
         if (awaitSeekTarget(device, targetSeconds, from)) {
-            Log.i(SEEK_TAG, "REL_TIME moved the renderer to ${_castPosition.value / 1000}s")
+            CastLog.i(SEEK_TAG, "REL_TIME moved the renderer to ${_castPosition.value / 1000}s")
             return
         }
 
-        Log.w(SEEK_TAG, "SEEK REFUSED: renderer stayed at ${positionSecondsOf(device)}s, wanted ${targetSeconds}s")
+        CastLog.w(SEEK_TAG, "SEEK REFUSED: renderer stayed at ${positionSecondsOf(device)}s, wanted ${targetSeconds}s")
         notifySeekRefused()
     }
 

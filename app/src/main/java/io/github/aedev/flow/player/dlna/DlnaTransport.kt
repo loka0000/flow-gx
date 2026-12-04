@@ -150,12 +150,12 @@ internal class DlnaTransport(
             http.newCall(request(device, action, args)).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 val answer = "HTTP ${response.code} ${body.take(500)}"
-                Log.i(SOAP_LOG_TAG, "$action $args -> $answer")
+                CastLog.i(SOAP_LOG_TAG, "$action $args -> $answer")
                 answer
             }
         }.getOrElse { e ->
             val answer = "FAILED ${e.message}"
-            Log.w(SOAP_LOG_TAG, "$action $args -> $answer")
+            CastLog.w(SOAP_LOG_TAG, "$action $args -> $answer")
             answer
         }
 
